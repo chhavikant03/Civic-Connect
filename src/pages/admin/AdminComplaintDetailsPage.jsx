@@ -2671,4 +2671,3 @@ export function AdminComplaintDetailsPage() {
     </div>
   )
 }
-

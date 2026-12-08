@@ -1599,4 +1599,3 @@ const cleanAddress = sanitizeText(address)
     </div>
   )
 }
-

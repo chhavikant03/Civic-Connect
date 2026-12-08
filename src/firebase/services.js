@@ -1,4 +1,4 @@
-﻿import { app } from './appInstance'
+import { app } from './appInstance'
 import { createAppCheck, getAppCheckToken } from './appCheck'
 import { getAuth, connectAuthEmulator } from 'firebase/auth'
 import { getFirestore, connectFirestoreEmulator } from 'firebase/firestore'
@@ -33,4 +33,3 @@ export {
   deleteComplaintEvidence,
 } from './storage'
 export default app
-
