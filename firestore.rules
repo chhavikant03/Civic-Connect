@@ -119,6 +119,19 @@ service cloud.firestore {
       allow update: if isSelf() && isValidProfileUpdate();
       allow delete: if false;
 
+      // Citizen data export audit: metadata only, scoped to the owning user.
+      match /dataExportEvents/{eventId} {
+        allow get, list: if isSelf();
+        allow create: if isSelf() &&
+                      request.resource.data.keys().hasOnly(['format', 'recordCount', 'createdAt']) &&
+                      request.resource.data.keys().hasAll(['format', 'recordCount', 'createdAt']) &&
+                      request.resource.data.format == 'json' &&
+                      request.resource.data.recordCount is int &&
+                      request.resource.data.recordCount >= 0 &&
+                      request.resource.data.recordCount <= 10000 &&
+                      request.resource.data.createdAt == request.time;
+        allow update, delete: if false;
+      }
       match /offlineComplaintReceipts/{localId} {
         function matchesUploadedComplaint() {
           let issuePath = /databases/$(database)/documents/issues/$(localId);
