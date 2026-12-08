@@ -37,7 +37,9 @@ jobs:
         run: npm run lint
 
       - name: Run tests
-        run: npm test -- --pool=forks --poolOptions.forks.maxForks=2
+        run: npm test -- --pool=forks --maxWorkers=1 --minWorkers=1
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
 
       - name: Build application
         run: npm run build
