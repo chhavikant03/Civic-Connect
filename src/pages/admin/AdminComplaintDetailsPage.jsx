@@ -592,7 +592,7 @@ export function AdminComplaintDetailsPage() {
       await reviewComplaintDispute(
         id,
         {
-          decision: disputeDecision,
+          outcome: disputeDecision,
           remarks,
         },
         { uid: actorUid, role: 'admin' }
