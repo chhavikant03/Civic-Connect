@@ -176,6 +176,7 @@ export function ReportPage() {
 
   const [photoFile, setPhotoFile] = useState(null)
   const [photoPreview, setPhotoPreview] = useState(null)
+  const [photoUploadProgress, setPhotoUploadProgress] = useState(0)
   const [ocrRunning, setOcrRunning] = useState(false)
   const [ocrText, setOcrText] = useState('')
   const [ocrAttempted, setOcrAttempted] = useState(false)
@@ -577,6 +578,7 @@ export function ReportPage() {
     }
 
     isSubmittingRef.current = true
+    setPhotoUploadProgress(0)
     setSubmitting(true)
 
     try {
@@ -659,7 +661,7 @@ export function ReportPage() {
 
         if (photoFile) {
           uploadPromises.push(
-            uploadComplaintPhoto(photoFile, attachmentId).then((res) => {
+            uploadComplaintPhoto(photoFile, attachmentId, undefined, setPhotoUploadProgress).then((res) => {
               if (res) {
                 photoUpload = res
                 if (res.path) uploadedArtifacts.push(res.path)
@@ -961,6 +963,27 @@ export function ReportPage() {
                             ? `${(photoFile.size / (1024 * 1024)).toFixed(2)} MB`
                             : ''}
                         </p>
+                        {submitting && (
+                          <div className="mt-2 w-full" role="status" aria-live="polite">
+                            <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400">
+                              <span>Uploading evidence</span>
+                              <span>{photoUploadProgress}%</span>
+                            </div>
+                            <div
+                              className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"
+                              role="progressbar"
+                              aria-label="Photo upload progress"
+                              aria-valuemin={0}
+                              aria-valuemax={100}
+                              aria-valuenow={photoUploadProgress}
+                            >
+                              <div
+                                className="h-full rounded-full bg-primary-600 transition-all"
+                                style={{ width: `${photoUploadProgress}%` }}
+                              />
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                     <Button

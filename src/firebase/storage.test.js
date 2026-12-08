@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   validateComplaintPhoto,
   validateProfilePhoto,
@@ -37,6 +37,17 @@ vi.mock('firebase/storage', () => ({
   connectStorageEmulator: vi.fn(),
   ref: vi.fn((_storage, path) => ({ _path: path })),
   uploadBytes: vi.fn(() => Promise.resolve({})),
+  getBytes: vi.fn(async () => new TextEncoder().encode('image-content')),
+  uploadBytesResumable: vi.fn(() => {
+    const snapshot = { bytesTransferred: 12, totalBytes: 12 }
+    return {
+      snapshot,
+      on: vi.fn((_event, onProgress, _onError, onComplete) => {
+        onProgress?.(snapshot)
+        onComplete?.()
+      }),
+    }
+  }),
   getDownloadURL: vi.fn(() => Promise.resolve('https://storage.googleapis.com/test-bucket/photo.jpg')),
   deleteObject: vi.fn(() => Promise.resolve()),
 }))
@@ -49,6 +60,15 @@ vi.mock('./services', () => ({
 describe('Firebase Storage Helper', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.stubGlobal('crypto', {
+      subtle: {
+        digest: vi.fn(async () => new Uint8Array(32).buffer),
+      },
+    })
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
   })
 
   describe('validateComplaintPhoto', () => {
@@ -139,21 +159,25 @@ describe('Firebase Storage Helper', () => {
     })
 
     it('uploads to path complaint-photos/{complaintId}/{filename} and returns download URL', async () => {
-      const { ref, uploadBytes, getDownloadURL } = await import('firebase/storage')
+      const { ref, uploadBytesResumable, getBytes, getDownloadURL } = await import('firebase/storage')
       const fakeStorage = {}
       const file = new File(['image-content'], 'evidence.jpg', { type: 'image/jpeg' })
+      const onProgress = vi.fn()
 
-      const result = await uploadComplaintPhoto(file, 'CMP-2026-0001', fakeStorage)
+      const result = await uploadComplaintPhoto(file, 'CMP-2026-0001', fakeStorage, onProgress)
 
       expect(ref).toHaveBeenCalledWith(
         fakeStorage,
         'complaint-photos/CMP-2026-0001/evidence.jpg'
       )
-      expect(uploadBytes).toHaveBeenCalledWith(
+      expect(uploadBytesResumable).toHaveBeenCalledWith(
         expect.anything(),
         file,
         { contentType: 'image/jpeg' }
       )
+      expect(getBytes).toHaveBeenCalled()
+      expect(onProgress).toHaveBeenCalledWith(100)
+      expect(result.sha256).toMatch(/^[a-f0-9]{64}$/)
       expect(getDownloadURL).toHaveBeenCalled()
       expect(result.downloadUrl).toBe('https://storage.googleapis.com/test-bucket/photo.jpg')
       expect(result.path).toBe('complaint-photos/CMP-2026-0001/evidence.jpg')
