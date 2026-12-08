@@ -53,7 +53,9 @@ import {
   dispatchComplaintToOfficer,
   submitResolutionForVerification,
   reviewComplaintDispute,
+  rerouteComplaintWard,
 } from '@/firebase/complaintLifecycle'
+import { getNormalizedWards } from '@/utils/wardBoundaries'
 import { uploadResolutionProof } from '@/firebase/storage'
 import { assignComplaintDepartment } from '@/firebase/complaintDepartment'
 import { mergeComplaints } from '@/firebase/complaintMerge'
@@ -198,6 +200,9 @@ export function AdminComplaintDetailsPage() {
 
   const { user: authUser } = useAuth()
   const actorUid = authUser?.uid || auth?.currentUser?.uid || null
+  const municipalWards = getNormalizedWards()
+  const [selectedWardId, setSelectedWardId] = useState('')
+  const [savingJurisdiction, setSavingJurisdiction] = useState(false)
 
   const [complaint, setComplaint] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -251,6 +256,39 @@ export function AdminComplaintDetailsPage() {
   const [holdReason, setHoldReason] = useState('')
   const [holdNotes, setHoldNotes] = useState('')
 
+  const handleJurisdictionCorrection = async () => {
+    if (authUser?.role !== 'admin' || !actorUid) {
+      toast.error('Only authorized administrators can correct jurisdiction.')
+      return
+    }
+
+    if (!selectedWardId || savingJurisdiction) return
+
+    setSavingJurisdiction(true)
+    try {
+      const result = await rerouteComplaintWard(
+        id,
+        selectedWardId,
+        { uid: actorUid, role: authUser.role, name: authUser.name },
+        { remarks: 'Jurisdiction manually corrected by an administrator.' }
+      )
+
+      setComplaint((current) => ({
+        ...current,
+        wardId: result.newWardId,
+        ward: result.newWardId,
+        wardName: result.newWardName,
+        zoneName: result.newZoneName,
+        jurisdictionMismatch: false,
+      }))
+      setSelectedWardId(result.newWardId)
+      toast.success('Complaint jurisdiction updated successfully.')
+    } catch (error) {
+      toast.error(error.message || 'Failed to update complaint jurisdiction.')
+    } finally {
+      setSavingJurisdiction(false)
+    }
+  }
   const handleApplyRetentionHold = async () => {
     if (!holdReason.trim()) {
       toast.error('Please specify a justification for the retention hold.')
@@ -2056,6 +2094,72 @@ export function AdminComplaintDetailsPage() {
             </CardContent>
           </Card>
 
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Building2 className="h-5 w-5 text-primary-600 dark:text-primary-400" />
+                Municipal Jurisdiction
+              </CardTitle>
+              <CardDescription>
+                Ward assignment for this complaint
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="grid grid-cols-2 gap-3 text-sm">
+                <div>
+                  <p className="text-gray-500 dark:text-gray-400">Ward</p>
+                  <p className="font-medium">
+                    {complaint.wardName || complaint.wardId || complaint.ward || 'Unassigned'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-gray-500 dark:text-gray-400">Zone</p>
+                  <p className="font-medium">{complaint.zoneName || 'Unassigned'}</p>
+                </div>
+              </div>
+
+              {complaint.jurisdictionMismatch && (
+                <p role="alert" className="text-sm text-amber-700 dark:text-amber-300">
+                  Jurisdiction mismatch or unsupported location requires review.
+                </p>
+              )}
+
+              {authUser?.role === 'admin' && (
+                <div className="space-y-2 border-t pt-3 dark:border-gray-700">
+                  <Label htmlFor="jurisdiction-ward">Correct assigned ward</Label>
+                  <Select
+                    value={selectedWardId || complaint.wardId || complaint.ward || ''}
+                    onValueChange={setSelectedWardId}
+                  >
+                    <SelectTrigger id="jurisdiction-ward">
+                      <SelectValue placeholder="Select municipal ward" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {municipalWards.map((ward) => (
+                        <SelectItem key={ward.wardId} value={ward.wardId}>
+                          {ward.wardName} ({ward.wardId}) — {ward.zoneName}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="w-full"
+                    onClick={handleJurisdictionCorrection}
+                    disabled={
+                      savingJurisdiction ||
+                      !(selectedWardId || complaint.wardId || complaint.ward) ||
+                      (selectedWardId || complaint.wardId || complaint.ward) ===
+                        (complaint.wardId || complaint.ward)
+                    }
+                  >
+                    {savingJurisdiction ? 'Updating...' : 'Save jurisdiction correction'}
+                  </Button>
+                </div>
+              )}
+            </CardContent>
+          </Card>
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base">
