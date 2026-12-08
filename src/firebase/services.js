@@ -1,11 +1,8 @@
-import { initializeApp } from 'firebase/app'
+﻿import { app } from './appInstance'
 import { createAppCheck, getAppCheckToken } from './appCheck'
 import { getAuth, connectAuthEmulator } from 'firebase/auth'
 import { getFirestore, connectFirestoreEmulator } from 'firebase/firestore'
 import { getStorage, connectStorageEmulator } from 'firebase/storage'
-import firebaseConfig from './config'
-
-const app = initializeApp(firebaseConfig)
 const appCheck = createAppCheck(app, import.meta.env)
 const auth = getAuth(app)
 const db = getFirestore(app)
@@ -36,3 +33,4 @@ export {
   deleteComplaintEvidence,
 } from './storage'
 export default app
+
