@@ -24,6 +24,7 @@ import {
 } from '@/firebase/storage'
 import VoiceRecorder from '@/components/citizen/VoiceRecorder'
 import { buildBilingualComplaintFields } from '@/utils/voiceTranslation'
+import { translateComplaint } from '@/firebase/translation'
 import { AITriageCard } from '@/components/citizen/AITriageCard'
 import { analyzeComplaintPhoto } from '@/utils/aiTriage'
 import {
@@ -133,6 +134,7 @@ export function ReportPage() {
   const [category, setCategory] = useState('')
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
+  const [sourceLanguage, setSourceLanguage] = useState('auto')
   const [address, setAddress] = useState('')
   const [latitude, setLatitude] = useState('')
   const [longitude, setLongitude] = useState('')
@@ -544,7 +546,7 @@ export function ReportPage() {
 
     const cleanTitle = sanitizeText(title)
     const cleanDescription = sanitizeMarkdown(description)
-    const cleanAddress = sanitizeText(address)
+const cleanAddress = sanitizeText(address)
     const cleanCategory = sanitizeText(category)
 
     if (!cleanCategory || !cleanTitle || !cleanDescription || !cleanAddress) {
@@ -594,6 +596,8 @@ export function ReportPage() {
         const queuedRecord = await enqueueOfflineSubmission({
           title: cleanTitle,
           description: cleanDescription,
+          originalTitle: cleanTitle,
+          originalDescription: cleanDescription,
           category: cleanCategory,
           address: cleanAddress,
           latitude: latitude ? parseFloat(latitude) : null,
@@ -639,8 +643,29 @@ export function ReportPage() {
         return
       }
 
-      // Attest the client before uploading evidence or writing a report.
+      // Attest the client before calling protected Cloud Functions.
       await ensureAppCheckToken()
+
+      // Translation is optional; always preserve the original complaint.
+      let translationResult = {
+        status: 'unavailable',
+        translatedTitle: null,
+        translatedDescription: null,
+        detectedLanguage: sourceLanguage === 'auto' ? null : sourceLanguage,
+        translatedLanguage: 'en',
+        provider: null,
+      }
+
+      try {
+        translationResult = await translateComplaint({
+          title: cleanTitle,
+          description: cleanDescription,
+          sourceLanguage,
+          targetLanguage: 'en',
+        })
+      } catch (translationError) {
+        console.warn('Translation skipped; saving original complaint.', translationError)
+      }
 
       const rateLimitRef = doc(db, 'reportRateLimits', user.uid)
       const existingRateLimit = await getDocFromServer(rateLimitRef)
@@ -729,6 +754,15 @@ export function ReportPage() {
             complaintId,
             title: cleanTitle,
             description: cleanDescription,
+            originalTitle: cleanTitle,
+            originalDescription: cleanDescription,
+            sourceLanguage,
+            detectedLanguage: translationResult.detectedLanguage || (sourceLanguage === 'auto' ? null : sourceLanguage),
+            translatedTitle: translationResult.status === 'translated' ? translationResult.translatedTitle : null,
+            translatedDescription: translationResult.status === 'translated' ? translationResult.translatedDescription : null,
+            translatedLanguage: translationResult.translatedLanguage || 'en',
+            translationStatus: translationResult.status || 'unavailable',
+            translationProvider: translationResult.provider || null,
             category: cleanCategory,
             address: cleanAddress,
             latitude: parsedCoords ? parsedCoords.lat : null,
@@ -879,7 +913,27 @@ export function ReportPage() {
 
               <div className="space-y-2">
                 <Label htmlFor="description">{t('description')} *</Label>
-                <textarea
+                <div className="mb-4">
+  <label htmlFor="complaint-source-language" className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-200">
+    Complaint language
+  </label>
+  <select
+    id="complaint-source-language"
+    value={sourceLanguage}
+    onChange={(event) => setSourceLanguage(event.target.value)}
+    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+  >
+    <option value="auto">Auto-detect</option>
+    <option value="en">English</option>
+    <option value="hi">Hindi</option>
+    <option value="mr">Marathi</option>
+    <option value="ta">Tamil</option>
+    <option value="te">Telugu</option>
+    <option value="bn">Bengali</option>
+    <option value="es">Spanish</option>
+  </select>
+</div>
+<textarea
                   id="description"
                   rows={4}
                   className="flex w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100 dark:placeholder:text-gray-500 resize-none"

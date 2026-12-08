@@ -29,7 +29,7 @@ export function ConfettiBurst({
 
     // Check reduced-motion preference
     if (typeof window !== 'undefined' && window.matchMedia) {
-      const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      const prefersReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false
       if (prefersReducedMotion) {
         setAnimating(false)
         onComplete?.()
