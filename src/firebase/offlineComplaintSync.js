@@ -1,3 +1,4 @@
+import { sanitizeText, sanitizeMarkdown } from '@/utils/sanitize'
 import {
   collection, doc, documentId, getDocFromServer, getDocsFromServer, limit, orderBy, query,
   runTransaction, serverTimestamp, startAt, where,
@@ -10,6 +11,7 @@ import { addNotificationToBatch } from './notifications'
 import { uploadComplaintPhoto, uploadComplaintAudio, deleteComplaintEvidence } from './storage'
 import { getWardById } from '@/utils/wardBoundaries'
 import { resolveJurisdictionRouting } from './wardRouting'
+
 
 export function normalizePhotoFile(complaint) {
   const photo = complaint?.photoFile || complaint?.photoBlob
