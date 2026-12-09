@@ -244,6 +244,11 @@ export async function updateSubmissionState(localId, syncState, meta = {}) {
       if (meta.retryCount !== undefined) record.retryCount = meta.retryCount
       if (meta.nextRetryAt !== undefined) record.nextRetryAt = meta.nextRetryAt
       if (meta.lastError !== undefined) record.lastError = meta.lastError
+      if (meta.evidenceAttemptId) {
+        record.evidenceAttemptIds = [...new Set([
+          ...(record.evidenceAttemptIds || []), meta.evidenceAttemptId,
+        ])]
+      }
       store.put(record)
     }
 

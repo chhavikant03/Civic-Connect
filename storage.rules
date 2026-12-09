@@ -22,6 +22,10 @@ service firebase.storage {
     }
 
     // Complaint photo attachments
+    match /complaint-photos/{complaintId} {
+      allow list: if isAuthenticated();
+    }
+
     match /complaint-photos/{complaintId}/{fileName} {
       allow read: if isAuthenticated();
 
@@ -36,6 +40,10 @@ service firebase.storage {
     }
 
     // Complaint voice recordings
+    match /complaint-audio/{complaintId} {
+      allow list: if isAuthenticated();
+    }
+
     match /complaint-audio/{complaintId}/{fileName} {
       allow read: if isAuthenticated();
 

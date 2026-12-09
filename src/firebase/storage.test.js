@@ -7,6 +7,7 @@ import {
   uploadProfilePhoto,
   deleteStorageFile,
   deleteComplaintEvidence,
+  listComplaintAttemptEvidence,
   MAX_PHOTO_SIZE_BYTES,
   MAX_PROFILE_PHOTO_SIZE_BYTES,
 } from './storage'
@@ -39,6 +40,7 @@ vi.mock('firebase/storage', () => ({
   uploadBytes: vi.fn(() => Promise.resolve({})),
   getDownloadURL: vi.fn(() => Promise.resolve('https://storage.googleapis.com/test-bucket/photo.jpg')),
   deleteObject: vi.fn(() => Promise.resolve()),
+  listAll: vi.fn(() => Promise.resolve({ items: [] })),
 }))
 vi.mock('./services', () => ({
   auth: { currentUser: null },
@@ -49,6 +51,23 @@ vi.mock('./services', () => ({
 describe('Firebase Storage Helper', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  it('names a complaint photo for its upload attempt without changing folder depth', async () => {
+    const file = new File(['photo'], 'front page.png', { type: 'image/png' })
+    const result = await uploadComplaintPhoto(file, 'local-1', {}, 'abc-123')
+    expect(result.path).toBe('complaint-photos/local-1/attempt-abc-123-front_page.png')
+  })
+
+  it('lists only files belonging to the specified attempt', async () => {
+    const { listAll } = await import('firebase/storage')
+    listAll.mockResolvedValue({ items: [
+      { name: 'attempt-abc-123-owned.png' }, { name: 'attempt-other-shared.png' },
+    ] })
+    expect(await listComplaintAttemptEvidence('local-1', 'abc-123', {})).toEqual([
+      'complaint-photos/local-1/attempt-abc-123-owned.png',
+      'complaint-audio/local-1/attempt-abc-123-owned.png',
+    ])
   })
 
   describe('validateComplaintPhoto', () => {
