@@ -17,6 +17,7 @@ import {
 export function useOfflineSync() {
   const { user } = useAuth()
   const syncingRef = useRef(null)
+  const retryTimerRef = useRef(null)
   const [pendingCount, setPendingCount] = useState(0)
   const [isOnline, setIsOnline] = useState(
     () => typeof navigator === 'undefined' || navigator.onLine
@@ -71,7 +72,11 @@ export function useOfflineSync() {
 
           try {
             await updateSubmissionState(complaint.localId, SYNC_STATES.SYNCING)
-            await syncOfflineComplaint(complaint, session)
+            await syncOfflineComplaint(complaint, session, {
+              recordAttempt: attemptId => updateSubmissionState(
+                complaint.localId, SYNC_STATES.SYNCING, { evidenceAttemptId: attemptId }
+              ),
+            })
             await removeSyncedSubmission(complaint.localId)
           } catch (error) {
             const nextRetryCount = (Number(complaint.retryCount) || 0) + 1
@@ -93,7 +98,11 @@ export function useOfflineSync() {
 
           try {
             await offlineQueue.markComplaintSyncing?.(complaint.localId)
-            await syncOfflineComplaint(complaint, session)
+            await syncOfflineComplaint(complaint, session, {
+              recordAttempt: attemptId => offlineQueue.updateOfflineComplaintStatus(
+                complaint.localId, 'syncing', { evidenceAttemptId: attemptId }
+              ),
+            })
             await offlineQueue.removeOfflineComplaint(complaint.localId)
             console.log('Offline complaint synchronized:', complaint.localId)
           } catch (error) {

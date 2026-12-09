@@ -1,5 +1,5 @@
 
-import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage'
+import { ref, uploadBytes, getDownloadURL, deleteObject, listAll } from 'firebase/storage'
 import { storage } from './services'
 
 export const MAX_PHOTO_SIZE_BYTES = 5 * 1024 * 1024 // 5MB
@@ -236,7 +236,7 @@ async function uploadImageWithDevFallback(
  * @param {object} [customStorage] - Optional storage instance for testing
  * @returns {Promise<{ downloadUrl: string, path: string, filename: string }>}
  */
-export async function uploadComplaintPhoto(file, complaintId, customStorage = storage) {
+export async function uploadComplaintPhoto(file, complaintId, customStorage = storage, attemptId = null) {
   if (!complaintId) {
     throw new Error('A valid complaint ID is required for photo upload.')
   }
@@ -246,7 +246,7 @@ export async function uploadComplaintPhoto(file, complaintId, customStorage = st
     throw new Error(validation.error)
   }
 
-  const cleanFilename = sanitizeFilename(file.name)
+  const cleanFilename = `${attemptId ? `attempt-${attemptId}-` : ''}${sanitizeFilename(file.name)}`
   const storagePath = `complaint-photos/${complaintId}/${cleanFilename}`
 
   return uploadImageWithDevFallback(file, storagePath, cleanFilename, customStorage)
@@ -346,7 +346,8 @@ export async function uploadComplaintAudio(
   audioBlob,
   complaintId,
   durationSeconds,
-  customStorage = storage
+  customStorage = storage,
+  attemptId = null
 ) {
   if (!complaintId) {
     throw new Error('A valid complaint ID is required for audio upload.')
@@ -371,9 +372,9 @@ export async function uploadComplaintAudio(
   }
 
   const extension = extensions[mimeType]
-  const filename = sanitizeFilename(
+  const filename = `${attemptId ? `attempt-${attemptId}-` : ''}${sanitizeFilename(
     `voice-note-${Date.now()}.${extension}`
-  )
+  )}`
 
   const storagePath = `complaint-audio/${complaintId}/${filename}`
   const storageRef = ref(customStorage, storagePath)
@@ -408,6 +409,7 @@ export async function deleteStorageFile(storagePath, customStorage = storage) {
     await deleteObject(storageRef)
     return true
   } catch (err) {
+    if (err?.code === 'storage/object-not-found') return true
     if (
       import.meta.env.DEV &&
       import.meta.env.MODE !== 'test' &&
@@ -434,6 +436,20 @@ export async function deleteComplaintEvidence(uploads = [], customStorage = stor
       return deleteStorageFile(path, customStorage)
     })
   )
+}
+
+// Used by a queued retry after the previous tab closed between upload and commit.
+// Storage rules permit authenticated reads of these existing complaint folders.
+export async function listComplaintAttemptEvidence(complaintId, attemptId, customStorage = storage) {
+  const paths = []
+  for (const root of ['complaint-photos', 'complaint-audio']) {
+    const folder = `${root}/${complaintId}`
+    const listing = await listAll(ref(customStorage, folder))
+    for (const item of listing.items) {
+      if (item.name.startsWith(`attempt-${attemptId}-`)) paths.push(`${folder}/${item.name}`)
+    }
+  }
+  return paths
 }
 
 /**

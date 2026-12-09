@@ -47,6 +47,7 @@ vi.mock('@/firebase/storage', () => ({
     if (runtime.evidenceCleanupError) throw runtime.evidenceCleanupError
     return uploads.map(() => ({ status: 'fulfilled', value: true }))
   }),
+  listComplaintAttemptEvidence: vi.fn(async () => []),
 }))
 vi.mock('@/utils/offlineQueue', () => ({
   getPendingComplaints: async uid => structuredClone([...runtime.pending.values()].filter(item => item.userId === uid)),
@@ -57,6 +58,16 @@ vi.mock('@/utils/offlineQueue', () => ({
   },
   markComplaintSyncing: async () => true,
   markComplaintPending: async () => true,
+  updateOfflineComplaintStatus: async () => true,
+}))
+vi.mock('@/utils/offlineSyncQueue', () => ({
+  SYNC_STATES: { SYNCING: 'syncing', FAILED: 'failed' },
+  calculateBackoffMs: vi.fn(() => 1000),
+  getPendingSubmissionsForSync: vi.fn(async () => []),
+  getQueuedSubmissions: vi.fn(async () => []),
+  registerBackgroundSync: vi.fn(),
+  removeSyncedSubmission: vi.fn(),
+  updateSubmissionState: vi.fn(async () => true),
 }))
 vi.mock('firebase/firestore', () => ({
   doc: (ref, ...parts) => parts.length ? parts.join('/') : `${ref}/${++runtime.id}`,
@@ -71,7 +82,10 @@ vi.mock('firebase/firestore', () => ({
     docs: runtime.store.read(`${name}/${filters.startAt}`)?.reportedBy === filters.reportedBy
       ? [{ id: filters.startAt }] : [],
   }),
-  getDocFromServer: async key => ({ exists: () => runtime.store.read(key) !== undefined }),
+  getDocFromServer: async key => ({
+    exists: () => runtime.store.read(key) !== undefined,
+    data: () => runtime.store.read(key),
+  }),
   runTransaction: (...args) => runtime.store.runTransaction(...args),
   serverTimestamp: () => 'server-time',
 }))
