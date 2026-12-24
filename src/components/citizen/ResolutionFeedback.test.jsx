@@ -81,6 +81,97 @@ it('returns focus to Leave feedback after Escape closes the dialog', async () =>
   }
 })
 
+it('displays a live character counter and enforces the 1000-character limit', async () => {
+  const container = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(container)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+
+  const setTextarea = (el, value) => {
+    const setter = Object.getOwnPropertyDescriptor(
+      window.HTMLTextAreaElement.prototype,
+      'value'
+    ).set
+    setter.call(el, value)
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+
+  try {
+    await act(async () => {
+      root.render(
+        <LanguageProvider>
+          <ResolutionFeedback issueId="issue" title="Road repair" />
+        </LanguageProvider>
+      )
+    })
+
+    await act(async () => container.querySelector('button').click())
+
+    const dialog = document.querySelector('[role="dialog"]')
+    const textarea = dialog.querySelector('textarea')
+    const counter = dialog.querySelector('#feedback-comment-counter')
+
+    expect(textarea.getAttribute('aria-describedby')).toBe('feedback-comment-counter')
+    expect(counter.textContent).toBe('0 / 1000 characters')
+
+    await act(async () => setTextarea(textarea, 'Great work!'))
+    expect(counter.textContent).toBe('11 / 1000 characters')
+
+    await act(async () => setTextarea(textarea, 'Great'))
+    expect(counter.textContent).toBe('5 / 1000 characters')
+
+    await act(async () => setTextarea(textarea, 'a'.repeat(1050)))
+    expect(textarea.value).toHaveLength(1000)
+    expect(counter.textContent).toBe('1000 / 1000 characters')
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('disables submit and blocks submission when no rating is selected', async () => {
+  const container = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(container)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+
+  const findButton = (label) =>
+    [...document.querySelectorAll('button')].find(
+      (button) => button.textContent === label
+    )
+
+  try {
+    await act(async () => {
+      root.render(
+        <LanguageProvider>
+          <ResolutionFeedback issueId="issue" title="Road repair" />
+        </LanguageProvider>
+      )
+    })
+
+    await act(async () => findButton('Leave feedback').click())
+
+    const dialog = document.querySelector('[role="dialog"]')
+    const submitBtn = findButton('Submit feedback')
+    expect(submitBtn.disabled).toBe(true)
+
+    await act(async () => {
+      dialog.querySelector('form').dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true })
+      )
+    })
+    expect(submitResolutionFeedback).not.toHaveBeenCalled()
+
+    const radios = dialog.querySelectorAll('input[type="radio"]')
+    await act(async () => radios[2].click())
+    expect(submitBtn.disabled).toBe(false)
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('keeps a failed draft, blocks a second pending submit, and thanks the citizen after a save', async () => {
   const container = document.body.appendChild(document.createElement('div'))
   const root = createRoot(container)
@@ -175,6 +266,97 @@ it('keeps a failed draft, blocks a second pending submit, and thanks the citizen
     expect(dialog.textContent).toContain(
       'Your feedback was saved.'
     )
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('displays a live character counter and enforces the 1000-character limit', async () => {
+  const container = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(container)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+
+  const setTextarea = (el, value) => {
+    const setter = Object.getOwnPropertyDescriptor(
+      window.HTMLTextAreaElement.prototype,
+      'value'
+    ).set
+    setter.call(el, value)
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+
+  try {
+    await act(async () => {
+      root.render(
+        <LanguageProvider>
+          <ResolutionFeedback issueId="issue" title="Road repair" />
+        </LanguageProvider>
+      )
+    })
+
+    await act(async () => container.querySelector('button').click())
+
+    const dialog = document.querySelector('[role="dialog"]')
+    const textarea = dialog.querySelector('textarea')
+    const counter = dialog.querySelector('#feedback-comment-counter')
+
+    expect(textarea.getAttribute('aria-describedby')).toBe('feedback-comment-counter')
+    expect(counter.textContent).toBe('0 / 1000 characters')
+
+    await act(async () => setTextarea(textarea, 'Great work!'))
+    expect(counter.textContent).toBe('11 / 1000 characters')
+
+    await act(async () => setTextarea(textarea, 'Great'))
+    expect(counter.textContent).toBe('5 / 1000 characters')
+
+    await act(async () => setTextarea(textarea, 'a'.repeat(1050)))
+    expect(textarea.value).toHaveLength(1000)
+    expect(counter.textContent).toBe('1000 / 1000 characters')
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('disables submit and blocks submission when no rating is selected', async () => {
+  const container = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(container)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+
+  const findButton = (label) =>
+    [...document.querySelectorAll('button')].find(
+      (button) => button.textContent === label
+    )
+
+  try {
+    await act(async () => {
+      root.render(
+        <LanguageProvider>
+          <ResolutionFeedback issueId="issue" title="Road repair" />
+        </LanguageProvider>
+      )
+    })
+
+    await act(async () => findButton('Leave feedback').click())
+
+    const dialog = document.querySelector('[role="dialog"]')
+    const submitBtn = findButton('Submit feedback')
+    expect(submitBtn.disabled).toBe(true)
+
+    await act(async () => {
+      dialog.querySelector('form').dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true })
+      )
+    })
+    expect(submitResolutionFeedback).not.toHaveBeenCalled()
+
+    const radios = dialog.querySelectorAll('input[type="radio"]')
+    await act(async () => radios[2].click())
+    expect(submitBtn.disabled).toBe(false)
   } finally {
     await act(async () => root.unmount())
     container.remove()

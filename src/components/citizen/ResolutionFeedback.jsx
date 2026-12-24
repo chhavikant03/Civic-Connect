@@ -9,6 +9,7 @@ import { SafeMarkdown } from '@/components/common/SafeMarkdown'
 import { sanitizeMarkdown } from '@/utils/sanitize'
 
 const REACTIONS = ['Very dissatisfied', 'Dissatisfied', 'Okay', 'Satisfied', 'Very satisfied']
+const MAX_COMMENT_LENGTH = 1000
 
 function ReactionFace({ index }) {
   const mouths = ['M11 24 Q18 16 25 24', 'M12 23 Q18 18 24 23', 'M13 22 H23', 'M11 20 Q18 28 25 20', 'M10 19 Q18 21 26 19 Q18 32 10 19']
@@ -35,9 +36,11 @@ export function ResolutionFeedback({ issueId, title, feedback }) {
   const [error, setError] = useState('')
   const pending = useRef(false)
 
+  const hasValidRating = Number.isInteger(rating) && rating >= 1 && rating <= REACTIONS.length
+
   async function submit(event) {
     event.preventDefault()
-    if (pending.current || feedback || saved || !rating) return
+    if (pending.current || feedback || saved || !hasValidRating) return
     pending.current = true
     setSaving(true)
     setError('')
@@ -109,7 +112,11 @@ export function ResolutionFeedback({ issueId, title, feedback }) {
               </fieldset>
               <label className="block text-sm">Comment (optional)
                 <textarea className="mt-1 block w-full rounded-md border border-gray-300 bg-transparent p-2" rows={2}
-                  maxLength={1000} value={comment} onChange={(event) => setComment(event.target.value)} />
+                  maxLength={MAX_COMMENT_LENGTH} aria-describedby="feedback-comment-counter" value={comment}
+                  onChange={(event) => setComment(event.target.value.slice(0, MAX_COMMENT_LENGTH))} />
+                <p id="feedback-comment-counter" className="mt-1 text-right text-xs text-muted-foreground">
+                  {comment.length} / {MAX_COMMENT_LENGTH} characters
+                </p>
               </label>
               <label className="block text-sm">Add confirmation (optional)
                 <select className="ml-2 rounded-md border bg-white p-1 dark:bg-gray-900" value={media}
@@ -128,7 +135,7 @@ export function ResolutionFeedback({ issueId, title, feedback }) {
             </fieldset>
             {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
             {saving && <p role="status" className="text-sm">Saving your feedback…</p>}
-            <Button type="submit" disabled={saving}>Submit feedback</Button>
+            <Button type="submit" disabled={saving || !hasValidRating}>Submit feedback</Button>
           </form>
         )}
       </DialogContent>
