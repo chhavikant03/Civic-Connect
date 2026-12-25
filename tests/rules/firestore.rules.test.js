@@ -1622,6 +1622,48 @@ describe('Firestore Security Rules (Issue #20 Hardening)', () => {
       await assertFails(getDoc(doc(officerDb, 'issues', unassignedIssueId)))
     })
 
+    it('denies assigned officers access to complaints outside their ward or department', async () => {
+      const officerDb = testEnv.authenticatedContext(
+        officer1Uid,
+        { role: 'officer' }
+      ).firestore()
+
+      await testEnv.withSecurityRulesDisabled(async (context) => {
+        const db = context.firestore()
+
+        await setDoc(doc(db, 'officers', officer1Uid), {
+          name: 'Officer One',
+          active: true,
+          department: 'Water',
+          wardId: 'WARD-1',
+          activeComplaints: 1,
+          activeCount: 1,
+        })
+
+        await setDoc(doc(db, 'issues', 'issue-other-ward'), makeIssue({
+          assignedOfficerUid: officer1Uid,
+          department: 'Water',
+          wardId: 'WARD-2',
+        }))
+
+        await setDoc(doc(db, 'issues', 'issue-other-department'), makeIssue({
+          assignedOfficerUid: officer1Uid,
+          department: 'Electricity',
+          wardId: 'WARD-1',
+        }))
+
+        await setDoc(doc(db, 'issues', 'issue-same-tenant'), makeIssue({
+          assignedOfficerUid: officer1Uid,
+          department: 'Water',
+          wardId: 'WARD-1',
+        }))
+      })
+
+      await assertFails(getDoc(doc(officerDb, 'issues', 'issue-other-ward')))
+      await assertFails(getDoc(doc(officerDb, 'issues', 'issue-other-department')))
+      await assertSucceeds(getDoc(doc(officerDb, 'issues', 'issue-same-tenant')))
+    })
+
     it('denies officer access to admin settings and other officers records', async () => {
       const officerDb = testEnv.authenticatedContext(officer1Uid, { role: 'officer' }).firestore()
       await assertFails(getDoc(doc(officerDb, 'settings', 'general')))
