@@ -80,6 +80,29 @@ describe('resolutionChat Firebase Service', () => {
       )
     })
 
+    it('rejects invalid sender roles and quick actions before writing', async () => {
+      await expect(
+        sendResolutionMessage({
+          issueId: 'issue-1',
+          senderId: 'user-1',
+          senderRole: 'superadmin',
+          content: 'Hello',
+        })
+      ).rejects.toThrow('Invalid chat sender role')
+
+      await expect(
+        sendResolutionMessage({
+          issueId: 'issue-1',
+          senderId: 'user-1',
+          senderRole: 'citizen',
+          content: 'Hello',
+          quickActionType: 'forged_action',
+        })
+      ).rejects.toThrow('Invalid chat quick action')
+
+      expect(runtime.addedDocs).toHaveLength(0)
+    })
+
     it('encrypts message and writes to issues/{issueId}/messages and dispatches privacy-safe notification', async () => {
       const result = await sendResolutionMessage({
         issueId: 'CMP-2026-1001',
