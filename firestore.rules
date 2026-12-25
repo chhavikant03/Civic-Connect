@@ -661,14 +661,29 @@ service cloud.firestore {
                  (data.get('remarks', '') is string && data.get('remarks', '').size() <= 1000) &&
                  isOptionalString(data.get('previousStatus', null), 50) &&
                  isOptionalString(data.get('newStatus', null), 50) &&
-                 (!data.keys().hasAny(['sequence']) ||
-                   (data.sequence is int && data.sequence >= 1 &&
-                    (!exists(/databases/$(database)/documents/issues/$(issueId)) ||
-                     data.sequence == get(/databases/$(database)/documents/issues/$(issueId)).data.get('auditEventCount', 0) + 1))) &&
-                 (!data.keys().hasAny(['prevHash']) ||
-                   (data.prevHash is string && data.prevHash.matches('^[0-9a-f]{64}$'))) &&
-                 (!data.keys().hasAny(['eventHash']) ||
-                   (data.eventHash is string && data.eventHash.matches('^[0-9a-f]{64}$')));
+                 isValidChainMetadata(data);
+        }
+
+        function isValidChainMetadata(data) {
+          let issuePath = /databases/$(database)/documents/issues/$(issueId);
+          let hasChain = data.keys().hasAny(['sequence', 'prevHash', 'eventHash']);
+          return !hasChain ||
+                 (data.keys().hasAll(['sequence', 'prevHash', 'eventHash']) &&
+                  exists(issuePath) &&
+                  data.sequence is int &&
+                  data.sequence >= 1 &&
+                  data.sequence == get(issuePath).data.get('auditEventCount', 0) + 1 &&
+                  data.prevHash is string &&
+                  data.prevHash.matches('^[0-9a-f]{64}$') &&
+                  data.prevHash == get(issuePath).data.get(
+                    'auditChainHeadHash',
+                    '0000000000000000000000000000000000000000000000000000000000000000'
+                  ) &&
+                  data.eventHash is string &&
+                  data.eventHash.matches('^[0-9a-f]{64}$') &&
+                  getAfter(issuePath).data.get('auditEventCount', 0) == data.sequence &&
+                  getAfter(issuePath).data.get('auditChainHeadHash', '') == data.eventHash);
+        }
         }
 
         function isComplaintAuthor() {
