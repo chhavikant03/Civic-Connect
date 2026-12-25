@@ -235,5 +235,31 @@ describe('Complaint SLA Lifecycle Operations (Issue #282)', () => {
       })
       expect(res3.success).toBe(true)
     })
+
+    it('uses the default policy version when checking escalation idempotency', async () => {
+      testState.complaints['c-default-policy'] = {
+        id: 'c-default-policy',
+        status: 'In Progress',
+        slaEscalations: {},
+      }
+
+      const first = await recordSlaEscalation('c-default-policy', {
+        thresholdKey: 'tier_0_8',
+        threshold: 0.8,
+      })
+
+      expect(first.success).toBe(true)
+      expect(
+        testState.complaints['c-default-policy'].slaEscalations.tier_0_8.policyVersion
+      ).toBe(DEFAULT_SLA_POLICY_VERSION)
+
+      const retry = await recordSlaEscalation('c-default-policy', {
+        thresholdKey: 'tier_0_8',
+        threshold: 0.8,
+      })
+
+      expect(retry.skipped).toBe(true)
+      expect(retry.reason).toBe('already_escalated')
+    })
   })
 })

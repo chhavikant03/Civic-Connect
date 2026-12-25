@@ -1190,15 +1190,16 @@ export async function recordSlaEscalation(
     const complaint = snap.data()
 
     const existing = complaint.slaEscalations || {}
+    const effectivePolicyVersion = policyVersion || DEFAULT_SLA_POLICY_VERSION
     // Idempotent: create at most one escalation per threshold and policy version
-    if (existing[thresholdKey]?.policyVersion === policyVersion) {
+    if (existing[thresholdKey]?.policyVersion === effectivePolicyVersion) {
       return { skipped: true, reason: 'already_escalated' }
     }
 
     const now = serverTimestamp()
     const escalationEntry = {
       threshold,
-      policyVersion: policyVersion || DEFAULT_SLA_POLICY_VERSION,
+      policyVersion: effectivePolicyVersion,
       escalatedAt: now,
       recordedBy: adminUser?.uid || 'system',
     }
