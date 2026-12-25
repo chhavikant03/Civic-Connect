@@ -437,25 +437,26 @@ service cloud.firestore {
         let diff = request.resource.data.diff(resource.data);
         let currentCount = resource.data.get('upvotesCount', 0);
         let newCount = request.resource.data.get('upvotesCount', 0);
-        let prevUpvotedBy = resource.data.get('upvotedBy', []);
-        let nextUpvotedBy = request.resource.data.get('upvotedBy', []);
+        // Older complaints only have the legacy 'upvotedBy' list.
+        let prevUpvoters = resource.data.get('upvoterUids', resource.data.get('upvotedBy', []));
+        let nextUpvoters = request.resource.data.get('upvoterUids', []);
 
-        return diff.affectedKeys().hasOnly(['upvotedBy', 'upvotesCount', 'updatedAt']) &&
+        return diff.affectedKeys().hasOnly(['upvoterUids', 'upvotesCount', 'updatedAt']) &&
                request.resource.data.reportedBy == resource.data.reportedBy &&
                request.resource.data.status == resource.data.status &&
-               prevUpvotedBy is list && nextUpvotedBy is list &&
+               prevUpvoters is list && nextUpvoters is list &&
                newCount is int && newCount >= 0 &&
                (!diff.affectedKeys().hasAny(['updatedAt']) ||
                  request.resource.data.updatedAt == request.time) &&
                (
                  // Adding an upvote: only the caller's UID may be appended.
                  (newCount == currentCount + 1 &&
-                  !(request.auth.uid in prevUpvotedBy) &&
-                  nextUpvotedBy == prevUpvotedBy.concat([request.auth.uid])) ||
+                  !(request.auth.uid in prevUpvoters) &&
+                  nextUpvoters == prevUpvoters.concat([request.auth.uid])) ||
                  // Removing an upvote: only the caller's UID may be removed.
                  (newCount == (currentCount > 0 ? currentCount - 1 : 0) &&
-                  request.auth.uid in prevUpvotedBy &&
-                  nextUpvotedBy == prevUpvotedBy.removeAll([request.auth.uid]))
+                  request.auth.uid in prevUpvoters &&
+                  nextUpvoters == prevUpvoters.removeAll([request.auth.uid]))
                );
       }
 
@@ -512,11 +513,13 @@ service cloud.firestore {
       // Citizen updates are restricted to Pending edits, appeals, feedback, resolution acceptance/dispute, or voting;
       // Field officers may only transition assigned In Progress complaints to Pending Verification with proof;
       // Admins have full workflow access.
+      // Upvotes are checked separately to stay under the 1000-expression limit.
       allow update: if (isAuthenticated() && !isOfficer() && (
-                        (resource.data.reportedBy == request.auth.uid &&
-                          (isValidCitizenPendingEdit() || isCitizenAppeal() || isResolutionFeedback() || isCitizenAcceptResolution() || isCitizenDisputeResolution())) ||
-                        isCitizenUpvote() ||
-                        isCitizenEndorsement()
+                        request.resource.data.diff(resource.data).affectedKeys().hasAny(['upvoterUids'])
+                          ? isCitizenUpvote()
+                          : ((resource.data.reportedBy == request.auth.uid &&
+                              (isValidCitizenPendingEdit() || isCitizenAppeal() || isResolutionFeedback() || isCitizenAcceptResolution() || isCitizenDisputeResolution())) ||
+                             isCitizenEndorsement())
                       )) ||
                       isOfficerFieldWorkUpdate() ||
                       isAdmin();
@@ -648,7 +651,9 @@ service cloud.firestore {
             'Resolution auto-verified',
             'Dispute reviewed',
             'SLA paused',
-            'SLA resumed'
+            'SLA resumed',
+            'Retention hold applied',
+            'Retention hold released'
           ];
           return data.keys().hasOnly([
                    'timestamp', 'actorUid', 'action', 'previousStatus', 'newStatus', 'remarks',

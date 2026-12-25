@@ -138,6 +138,23 @@ it('toggles upvote receipt and shard count up and down atomically', async () => 
   expect(runtime.store.read('issues/report-1/upvoteShards/1').count).toBe(0)
 })
 
+it('uses the same shard when a user adds and removes an upvote', async () => {
+  const random = vi.spyOn(Math, 'random').mockReturnValueOnce(0.1).mockReturnValueOnce(0.9)
+  await toggleUpvote('report-1', 'citizen-1')
+  const shardPath = runtime.store.history.find(({ key }) => key.includes('/upvoteShards/')).key
+  await toggleUpvote('report-1', 'citizen-1')
+  expect(runtime.store.read(shardPath).count).toBe(0)
+  random.mockRestore()
+})
+
+it('keeps older votes when shards only hold newer ones', async () => {
+  runtime.store.entries = () => [['issues/report-1/upvoteShards/1', { count: 1 }]]
+  expect(await getUpvoteState('report-1', null, { fallbackCount: 6 })).toEqual({
+    upvotesCount: 6,
+    upvoted: false,
+  })
+})
+
 it('checks user receipt existence and aggregates fallback counts cleanly', async () => {
   runtime.store = createTransactionStore({
     [issuePath]: fixture,

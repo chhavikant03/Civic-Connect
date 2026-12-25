@@ -471,6 +471,7 @@ describe('ReportPage Coordinate-Bounds Validation & Sanitized Fallback (Issue #5
   ])('accepts valid coordinates (%s, %s) and allows submission', async (lat, lng) => {
     let committedPayload = null
     const mockTx = {
+      get: vi.fn(async () => ({ exists: () => false })),
       set: vi.fn((_ref, data) => {
         if (data && data.complaintId) committedPayload = data
       }),
@@ -549,6 +550,7 @@ describe('ReportPage Coordinate-Bounds Validation & Sanitized Fallback (Issue #5
   it('does not invent default coordinates when location is left blank', async () => {
     let committedPayload = null
     const mockTx = {
+      get: vi.fn(async () => ({ exists: () => false })),
       set: vi.fn((_ref, data) => {
         if (data && data.complaintId) committedPayload = data
       }),

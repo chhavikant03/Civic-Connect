@@ -18,6 +18,8 @@ const mockAuth = vi.hoisted(() => ({
 
 const mockGetDoc = vi.hoisted(() => vi.fn())
 const mockLoadNotificationPreferences = vi.hoisted(() => vi.fn())
+const mockSaveNotificationPreferences = vi.hoisted(() => vi.fn())
+const mockInitializeNotificationAudio = vi.hoisted(() => vi.fn())
 
 vi.mock('@/hooks/useAuth', () => ({
   useAuth: () => mockAuth,
@@ -40,7 +42,11 @@ vi.mock('@/firebase/notifications', () => ({
 vi.mock('@/firebase/notificationPreferences', () => ({
   DEFAULT_NOTIFICATION_PREFERENCES: { sound: true, email: true, push: false },
   loadNotificationPreferences: mockLoadNotificationPreferences,
-  saveNotificationPreferences: vi.fn(),
+  saveNotificationPreferences: mockSaveNotificationPreferences,
+}))
+
+vi.mock('@/utils/notificationAudio', () => ({
+  initializeNotificationAudio: mockInitializeNotificationAudio,
 }))
 
 vi.mock('@/hooks/useCivicGamification', () => ({
@@ -129,6 +135,26 @@ describe('ProfilePage', () => {
   afterEach(() => {
     mounted?.unmount()
     mounted = null
+  })
+
+  it.each([true, false])('saves the sound preference only when audio starts (%s)', async (audioReady) => {
+    mockLoadNotificationPreferences.mockResolvedValue({ sound: false, email: true, push: false })
+    mockInitializeNotificationAudio.mockReset().mockResolvedValue(audioReady)
+    mockSaveNotificationPreferences.mockReset().mockResolvedValue({ sound: true, email: true, push: false })
+    mounted = await mountProfilePage()
+    const soundSwitch = mounted.container.querySelector('[role="switch"][aria-label="Sound Notifications"]')
+
+    await act(async () => {
+      soundSwitch.click()
+    })
+
+    expect(mockInitializeNotificationAudio).toHaveBeenCalledTimes(1)
+    if (audioReady) {
+      expect(mockSaveNotificationPreferences).toHaveBeenCalledWith('user-1', { sound: true })
+    } else {
+      expect(mockSaveNotificationPreferences).not.toHaveBeenCalled()
+    }
+    expect(soundSwitch.checked).toBe(audioReady)
   })
 
   it('validates display name (empty and whitespace-only) and clears error on correction', async () => {

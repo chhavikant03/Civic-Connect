@@ -651,7 +651,7 @@ describe('Firestore Security Rules (Issue #20 Hardening)', () => {
         runTransaction(db, async (tx) => {
           const snap = await tx.get(ref)
           tx.update(ref, {
-            upvotedBy: [...snap.data().upvotedBy, 'citizen-bob'],
+            upvoterUids: [...snap.data().upvotedBy, 'citizen-bob'],
             upvotesCount: snap.data().upvotesCount + 1,
             updatedAt: serverTimestamp(),
           })
@@ -662,8 +662,8 @@ describe('Firestore Security Rules (Issue #20 Hardening)', () => {
         runTransaction(db, async (tx) => {
           const snap = await tx.get(ref)
           tx.update(ref, {
-            upvotedBy: [...snap.data().upvotedBy, 'citizen-bob', 'citizen-victim'],
-            upvotesCount: snap.data().upvotesCount + 2,
+            upvoterUids: [...snap.data().upvoterUids, 'citizen-victim'],
+            upvotesCount: snap.data().upvotesCount + 1,
             updatedAt: serverTimestamp(),
           })
         })
@@ -672,21 +672,42 @@ describe('Firestore Security Rules (Issue #20 Hardening)', () => {
       await assertSucceeds(
         runTransaction(db, async (tx) => {
           const snap = await tx.get(ref)
-          const next = snap.data().upvotedBy.filter((uid) => uid !== 'citizen-bob')
+          const next = snap.data().upvoterUids.filter((uid) => uid !== 'citizen-bob')
           tx.update(ref, {
-            upvotedBy: next,
+            upvoterUids: next,
             upvotesCount: snap.data().upvotesCount - 1,
           })
         })
       )
     })
 
+    it.each([['another citizen', bob, 'citizen-bob'], ['the reporter', alice, 'citizen-alice']])(
+      'allows %s to add and remove an upvote with its receipt and shard',
+      async (_name, client, uid) => {
+        const db = client()
+        const ref = doc(db, 'issues', 'issue-pending-alice')
+        const receipt = doc(ref, 'upvotes', uid)
+        const shard = doc(ref, 'upvoteShards', '1')
+
+        await assertSucceeds(runTransaction(db, async (tx) => {
+          tx.set(receipt, { uid, createdAt: serverTimestamp() })
+          tx.set(shard, { count: 1, updatedAt: serverTimestamp() })
+          tx.update(ref, { upvoterUids: [uid], upvotesCount: 1, updatedAt: serverTimestamp() })
+        }))
+        await assertSucceeds(runTransaction(db, async (tx) => {
+          tx.delete(receipt)
+          tx.update(shard, { count: 0, updatedAt: serverTimestamp() })
+          tx.update(ref, { upvoterUids: [], upvotesCount: 0, updatedAt: serverTimestamp() })
+        }))
+      }
+    )
+
     it('DENIES forged upvote timestamps and arbitrary counter inflation', async () => {
       const db = bob()
       const ref = doc(db, 'issues', 'issue-pending-alice')
       await assertFails(
         updateDoc(ref, {
-          upvotedBy: ['citizen-bob'],
+          upvoterUids: ['citizen-bob'],
           upvotesCount: 1,
           updatedAt: Timestamp.fromMillis(Date.now() - 60000),
         })
@@ -1170,6 +1191,33 @@ describe('Firestore Security Rules (Issue #20 Hardening)', () => {
       await assertFails(
         deleteDoc(doc(admin(), 'issues', 'issue-pending-alice', 'events', 'event-admin'))
       )
+    })
+
+    it('allows only admins to apply and release a retention hold with its audit event', async () => {
+      const saveHold = (db, uid, active, action, eventId) =>
+        runTransaction(db, async (tx) => {
+          const ref = doc(db, 'issues', 'issue-pending-alice')
+          tx.update(ref, { retentionHold: { active }, updatedAt: serverTimestamp() })
+          tx.set(doc(ref, 'events', eventId), {
+            timestamp: serverTimestamp(),
+            actorUid: uid,
+            action,
+            previousStatus: 'Pending',
+            newStatus: 'Pending',
+            remarks: `${action}: legal inquiry`,
+          })
+        })
+
+      await assertFails(saveHold(alice(), 'citizen-alice', true, 'Retention hold applied', 'hold-forged'))
+      await assertFails(
+        setDoc(doc(alice(), 'issues', 'issue-pending-alice', 'events', 'hold-forged'), {
+          timestamp: serverTimestamp(),
+          actorUid: 'citizen-alice',
+          action: 'Retention hold released',
+        })
+      )
+      await assertSucceeds(saveHold(admin(), 'admin-carol', true, 'Retention hold applied', 'hold-on'))
+      await assertSucceeds(saveHold(admin(), 'admin-carol', false, 'Retention hold released', 'hold-off'))
     })
   })
 

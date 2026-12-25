@@ -35,6 +35,7 @@ import { BadgesShowcaseCard } from '@/components/citizen/BadgesShowcaseCard'
 import { CivicChampionLeaderboardCard } from '@/components/citizen/CivicChampionLeaderboardCard'
 import { CivicImpactCertificate } from '@/components/citizen/CivicImpactCertificate'
 import { useLanguage } from '@/contexts/LanguageContext'
+import { initializeNotificationAudio } from '@/utils/notificationAudio'
 import { sanitizeText } from '@/utils/sanitize'
 import toast from 'react-hot-toast'
 
