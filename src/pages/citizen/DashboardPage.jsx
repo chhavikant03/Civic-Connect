@@ -1,5 +1,5 @@
 
-import { useState, useEffect, lazy, Suspense } from 'react'
+import { useState, useEffect, useMemo, lazy, Suspense } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import {
@@ -11,11 +11,9 @@ import {
   FileWarning,
   Pencil,
 } from 'lucide-react'
-import { collection, query, where, onSnapshot } from 'firebase/firestore'
-import { db } from '@/firebase/services'
-import { isUnconfirmedEmpty } from '@/firebase/snapshot'
 import { useAuth } from '@/hooks/useAuth'
-import { sortByCreatedAtDesc } from '@/utils/sortByCreatedAtDesc'
+import { useCitizenComplaints } from '@/hooks/useCitizenComplaints'
+import { useComplaintEdit } from '@/hooks/useComplaintEdit'
 import { ConnectionErrorBanner } from '@/components/common/ConnectionErrorBanner'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -45,7 +43,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { useComplaintEditSave } from '@/hooks/useComplaintEditSave'
+
 
 const statusVariant = {
   Resolved: 'success',
@@ -90,104 +88,42 @@ export function DashboardPage() {
   const navigate = useNavigate()
   const shouldReduceMotion = useReducedMotionPreference()
 
-  const [complaints, setComplaints] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState(false)
-  const [reloadKey, setReloadKey] = useState(0)
-  const [editTarget, setEditTarget] = useState(null)
-  const [editTitle, setEditTitle] = useState('')
-  const [editDescription, setEditDescription] = useState('')
-  const [editAddress, setEditAddress] = useState('')
+  const { complaints, loading, loadError, setReloadKey } = useCitizenComplaints(user)
+  const {
+    editTarget,
+    setEditTarget,
+    editTitle,
+    setEditTitle,
+    editDescription,
+    setEditDescription,
+    editAddress,
+    setEditAddress,
+    savingEdit,
+    openEdit,
+    handleEditSave,
+  } = useComplaintEdit(user?.uid)
   const [activeTab, setActiveTab] = useState('overview')
 
-  const { savingEdit, saveEdit } = useComplaintEditSave()
+  const { total, pending, inProgress, resolved } = useMemo(() => {
+    let pendingCount = 0
+    let inProgressCount = 0
+    let resolvedCount = 0
 
-  useEffect(() => {
-    if (!user) {
-      console.log('Dashboard: user is null, skipping query')
-      setLoading(false)
-      return
+    for (const c of complaints) {
+      if (c.status === 'Pending' || c.status === 'Reopened') pendingCount += 1
+      else if (c.status === 'In Progress') inProgressCount += 1
+      else if (c.status === 'Resolved') resolvedCount += 1
     }
 
-    console.log('Dashboard: fetching issues for uid:', user.uid)
+    return {
+      total: complaints.length,
+      pending: pendingCount,
+      inProgress: inProgressCount,
+      resolved: resolvedCount,
+    }
+  }, [complaints])
 
-    setLoading(true)
-    setLoadError(false)
-
-    // No orderBy here: where + orderBy on another field needs a composite index,
-    // so the results are sorted on the client instead.
-    const q = query(
-      collection(db, 'issues'),
-      where('reportedBy', '==', user.uid)
-    )
-
-    const unsubscribe = onSnapshot(
-      q,
-      { includeMetadataChanges: true },
-      (snapshot) => {
-        if (isUnconfirmedEmpty(snapshot)) {
-          if (!navigator.onLine) {
-            setLoadError(true)
-            setLoading(false)
-          }
-          return
-        }
-
-        const list = snapshot.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-        }))
-
-        console.log('Dashboard: received', list.length, 'documents')
-
-        setComplaints(sortByCreatedAtDesc(list))
-        setLoadError(false)
-        setLoading(false)
-      },
-      (error) => {
-        console.error('Dashboard Firestore error:', error)
-        setLoadError(true)
-        setLoading(false)
-      }
-    )
-
-    return unsubscribe
-  }, [user, reloadKey])
-
-  const openEdit = (complaint) => {
-    setEditTarget(complaint)
-    setEditTitle(complaint.title)
-    setEditDescription(complaint.description)
-    setEditAddress(complaint.address)
-  }
-
-  const handleEditSave = () =>
-    saveEdit(
-      editTarget,
-      {
-        title: editTitle,
-        description: editDescription,
-        address: editAddress,
-      },
-      user?.uid,
-      () => setEditTarget(null)
-    )
-
-  const total = complaints.length
-
-  const pending = complaints.filter(
-    (c) => c.status === 'Pending' || c.status === 'Reopened'
-  ).length
-
-  const inProgress = complaints.filter(
-    (c) => c.status === 'In Progress'
-  ).length
-
-  const resolved = complaints.filter(
-    (c) => c.status === 'Resolved'
-  ).length
-
-  const recent = complaints.slice(0, 5)
+  const recent = useMemo(() => complaints.slice(0, 5), [complaints])
 
   const stats = [
     {

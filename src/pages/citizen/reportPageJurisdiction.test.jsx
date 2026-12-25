@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => {
 
   return {
     navigate: vi.fn(),
-    saveOfflineComplaint: vi.fn(async () => ({ localId: 'mock-offline-id' })),
+    enqueueOfflineSubmission: vi.fn(async () => ({ localReceiptId: 'mock-offline-id' })),
     runTransaction: vi.fn(),
     allocateComplaintId: vi.fn(async () => 'CMP-2026-1234'),
     addComplaintEventToBatch: vi.fn(),
@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('react-router-dom', () => ({
   useNavigate: () => mocks.navigate,
+  useSearchParams: () => [new URLSearchParams()],
   Link: ({ children, to }) => <a href={to}>{children}</a>,
 }))
 
@@ -33,8 +34,25 @@ vi.mock('@/hooks/useAuth', () => ({
 
 vi.mock('react-hot-toast', () => ({ default: mocks.toast }))
 
-vi.mock('@/utils/offlineQueue', () => ({
-  saveOfflineComplaint: mocks.saveOfflineComplaint,
+vi.mock('@/utils/offlineSyncQueue', () => ({
+  enqueueOfflineSubmission: mocks.enqueueOfflineSubmission,
+}))
+
+vi.mock('@/utils/idbOfflineDrafts', () => ({
+  saveComplaintDraft: vi.fn(async (payload) => ({ localId: payload.localId || 'test-draft-id' })),
+  getSavedComplaintDrafts: vi.fn(async () => []),
+  removeOfflineDraftWithIdb: vi.fn(async () => {}),
+}))
+
+vi.mock('@/firebase/translation', () => ({
+  translateComplaint: vi.fn(async () => ({
+    status: 'unavailable',
+    translatedTitle: null,
+    translatedDescription: null,
+    detectedLanguage: null,
+    translatedLanguage: 'en',
+    provider: null,
+  })),
 }))
 
 vi.mock('@/components/common/ComplaintLocationMap', () => ({
@@ -66,6 +84,19 @@ vi.mock('@/components/common/ComplaintLocationMap', () => ({
       >
         Select Bangalore
       </button>
+      <button
+        type="button"
+        data-testid="select-invalid-fallback"
+        onClick={() =>
+          onLocationSelect({
+            latitude: '999',
+            longitude: '77.2090',
+            address: 'Invalid Fallback',
+          })
+        }
+      >
+        Select Invalid Fallback
+      </button>
       <span data-testid="map-coords">{`${latitude},${longitude}`}</span>
     </div>
   ),
@@ -73,6 +104,8 @@ vi.mock('@/components/common/ComplaintLocationMap', () => ({
 
 vi.mock('@/firebase/services', () => ({
   db: {},
+  auth: { currentUser: { uid: 'citizen-user-1' } },
+  ensureAppCheckToken: vi.fn(async () => null),
 }))
 
 vi.mock('firebase/firestore', () => ({
@@ -80,9 +113,12 @@ vi.mock('firebase/firestore', () => ({
   doc: vi.fn((_col, id) => ({ id: id || 'doc-id-123' })),
   runTransaction: mocks.runTransaction,
   serverTimestamp: () => ({ _type: 'serverTimestamp' }),
+  Timestamp: { fromDate: vi.fn((d) => ({ toDate: () => d })) },
+  increment: vi.fn((n) => n),
   query: vi.fn(),
   where: vi.fn(),
   getDocs: vi.fn(async () => ({ docs: [], forEach: vi.fn() })),
+  getDocFromServer: vi.fn(async () => ({ exists: () => false, data: () => ({}) })),
 }))
 
 vi.mock('@/firebase/complaintId', () => ({
@@ -251,6 +287,7 @@ describe('ReportPage Jurisdiction & Ward Detection Integration (Issue #251)', ()
   it('includes wardId, ward, and zoneName in submission payload when submitting online', async () => {
     let committedPayload = null
     const mockTx = {
+      get: vi.fn(async () => ({ exists: () => false, data: () => ({}) })),
       set: vi.fn((_ref, data) => {
         if (data && data.complaintId) {
           committedPayload = data
@@ -305,6 +342,8 @@ describe('ReportPage Jurisdiction & Ward Detection Integration (Issue #251)', ()
     const form = container.querySelector('form')
     await act(async () => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await Promise.resolve()
+      await Promise.resolve()
     })
 
     expect(committedPayload).not.toBeNull()
@@ -362,13 +401,167 @@ describe('ReportPage Jurisdiction & Ward Detection Integration (Issue #251)', ()
     const form = container.querySelector('form')
     await act(async () => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await Promise.resolve()
+      await Promise.resolve()
     })
 
-    expect(mocks.saveOfflineComplaint).toHaveBeenCalled()
-    const queuedData = mocks.saveOfflineComplaint.mock.calls[0][0]
+    expect(mocks.enqueueOfflineSubmission).toHaveBeenCalled()
+    const queuedData = mocks.enqueueOfflineSubmission.mock.calls[0][0]
     expect(queuedData.wardId).toBe('WARD-01')
     expect(queuedData.ward).toBe('WARD-01')
     expect(queuedData.zoneName).toBe('New Delhi Central Zone (Zone A)')
     expect(queuedData.jurisdictionMeta).toBeDefined()
+  })
+})
+
+describe('ReportPage Coordinate-Bounds Validation & Sanitized Fallback (Issue #545)', () => {
+  let fakeNow = Date.now() + 200000
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    vi.useFakeTimers()
+    fakeNow += 200000
+    vi.setSystemTime(fakeNow)
+    Object.defineProperty(navigator, 'onLine', {
+      configurable: true,
+      value: true,
+    })
+  })
+
+  afterEach(async () => {
+    vi.useRealTimers()
+    if (root) {
+      await act(async () => {
+        root.unmount()
+      })
+    }
+    if (container && container.parentNode) {
+      container.parentNode.removeChild(container)
+    }
+  })
+
+  async function fillRequiredFields() {
+    const titleInput = container.querySelector('#title')
+    const descInput = container.querySelector('#description')
+    const selectEl = container.querySelector('[data-testid="mock-select"]')
+    const addressInput = container.querySelector('#address')
+
+    await act(async () => {
+      setInputValue(titleInput, 'Broken streetlight')
+      setTextareaValue(descInput, 'Streetlight has been out for three days')
+      selectEl.value = 'Streetlight Issues'
+      selectEl.dispatchEvent(new Event('change', { bubbles: true }))
+      setInputValue(addressInput, 'Main Road, Sector 4')
+    })
+  }
+
+  async function submitForm() {
+    const form = container.querySelector('form')
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+  }
+
+  it.each([
+    ['28.6139', '77.2090'],
+    ['-33.8688', '-151.2093'],
+    ['-90', '-180'],
+    ['90', '180'],
+  ])('accepts valid coordinates (%s, %s) and allows submission', async (lat, lng) => {
+    let committedPayload = null
+    const mockTx = {
+      set: vi.fn((_ref, data) => {
+        if (data && data.complaintId) committedPayload = data
+      }),
+    }
+    mocks.runTransaction.mockImplementation(async (_db, fn) => fn(mockTx))
+
+    await renderPage()
+    await fillRequiredFields()
+
+    const latInput = container.querySelector('#latitude')
+    const lngInput = container.querySelector('#longitude')
+    await act(async () => {
+      setInputValue(latInput, lat)
+      setInputValue(lngInput, lng)
+    })
+
+    await submitForm()
+
+    expect(container.querySelector('#coordinate-error')).toBeNull()
+    expect(committedPayload).not.toBeNull()
+    expect(committedPayload.latitude).toBe(parseFloat(lat))
+    expect(committedPayload.longitude).toBe(parseFloat(lng))
+  })
+
+  it.each([
+    ['90.1', '77.2090'],
+    ['-90.1', '77.2090'],
+    ['28.6139', '180.1'],
+    ['28.6139', '-180.1'],
+    ['28.6139', ''],
+    ['', '77.2090'],
+    ['abc', '77.2090'],
+    ['NaN', '77.2090'],
+    ['Infinity', '77.2090'],
+    ['28.6139', '-Infinity'],
+  ])('rejects invalid coordinates (%s, %s) with role="alert" and blocks submission', async (lat, lng) => {
+    mocks.runTransaction.mockImplementation(async () => {})
+
+    await renderPage()
+    await fillRequiredFields()
+
+    const latInput = container.querySelector('#latitude')
+    const lngInput = container.querySelector('#longitude')
+    await act(async () => {
+      setInputValue(latInput, lat)
+      setInputValue(lngInput, lng)
+    })
+
+    await submitForm()
+
+    const alertEl = container.querySelector('#coordinate-error')
+    expect(alertEl).not.toBeNull()
+    expect(alertEl.getAttribute('role')).toBe('alert')
+    expect(mocks.runTransaction).not.toHaveBeenCalled()
+  })
+
+  it('rejects invalid fallback coordinates from map/geolocation and blocks submission', async () => {
+    mocks.runTransaction.mockImplementation(async () => {})
+
+    await renderPage()
+    await fillRequiredFields()
+
+    const invalidFallbackBtn = container.querySelector('[data-testid="select-invalid-fallback"]')
+    await act(async () => {
+      invalidFallbackBtn.click()
+    })
+
+    const alertEl = container.querySelector('#coordinate-error')
+    expect(alertEl).not.toBeNull()
+    expect(alertEl.getAttribute('role')).toBe('alert')
+
+    await submitForm()
+    expect(mocks.runTransaction).not.toHaveBeenCalled()
+  })
+
+  it('does not invent default coordinates when location is left blank', async () => {
+    let committedPayload = null
+    const mockTx = {
+      set: vi.fn((_ref, data) => {
+        if (data && data.complaintId) committedPayload = data
+      }),
+    }
+    mocks.runTransaction.mockImplementation(async (_db, fn) => fn(mockTx))
+
+    await renderPage()
+    await fillRequiredFields()
+    await submitForm()
+
+    expect(container.querySelector('#coordinate-error')).toBeNull()
+    expect(committedPayload).not.toBeNull()
+    expect(committedPayload.latitude).toBeNull()
+    expect(committedPayload.longitude).toBeNull()
   })
 })

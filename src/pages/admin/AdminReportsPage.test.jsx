@@ -364,6 +364,52 @@ describe('AdminReportsPage server-side filters', () => {
   })
 })
 
+describe('AdminReportsPage active filters', () => {
+  it('shows active indicators when filters are selected', async () => {
+    await choose(SELECT.status, 'pending')
+    await choose(SELECT.department, 'Water')
+    await choose(SELECT.category, 'Water Leakage')
+
+    expect(el('[data-testid="active-filter-status"]')).not.toBeNull()
+    expect(el('[data-testid="active-filter-department"]')).not.toBeNull()
+    expect(el('[data-testid="active-filter-category"]')).not.toBeNull()
+  })
+
+  it('removes an individual filter without clearing other filters', async () => {
+    await choose(SELECT.status, 'pending')
+    await choose(SELECT.department, 'Water')
+
+    await click(el('[data-testid="active-filter-status"]'))
+
+    expect(latest().options.status).toBe('all')
+    expect(latest().options.department).toBe('Water')
+    expect(el('[data-testid="active-filter-status"]')).toBeNull()
+    expect(el('[data-testid="active-filter-department"]')).not.toBeNull()
+  })
+
+  it('clear all resets all filter controls and server-side query filters', async () => {
+    await choose(SELECT.status, 'pending')
+    await choose(SELECT.department, 'Water')
+    await choose(SELECT.category, 'Water Leakage')
+
+    await click(el('[data-testid="clear-all-filters"]'))
+
+    expect(latest().options).toMatchObject({
+      status: 'all',
+      department: 'all',
+      category: 'all',
+      dateFrom: '',
+      dateTo: '',
+      cursor: null,
+    })
+    expect(el('[data-testid="active-filters"]')).toBeNull()
+  })
+
+  it('does not render active-filter controls when no filters are selected', () => {
+    expect(el('[data-testid="active-filters"]')).toBeNull()
+  })
+})
+
 describe('AdminReportsPage client-side search and SLA', () => {
   it('searches all matching reports and paginates the complete result set', async () => {
     await emit(latest(), page([...make(1, 0, { title: 'Pothole near school' }), ...make(2, 1)], { hasMore: true }))
@@ -470,5 +516,46 @@ describe('AdminReportsPage export', () => {
 
     expect(downloadCsv).toHaveBeenCalledTimes(1)
     expect(toast.success).toHaveBeenCalledWith('Exported 40 reports')
+  })
+
+  it('shows clear-search button when query is non-empty, clears query, and restores focus to search input', async () => {
+    await emit(latest(), page(make(2)))
+
+    const searchInput = el('input[role="combobox"]')
+    expect(searchInput).not.toBeNull()
+    expect(el('button[aria-label="Clear search"]')).toBeNull()
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        'value'
+      ).set
+      setter.call(searchInput, 'Report 1')
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+      searchInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    const clearBtn = el('button[aria-label="Clear search"]')
+    expect(clearBtn).not.toBeNull()
+    expect(clearBtn.getAttribute('type')).toBe('button')
+
+    clearBtn.focus()
+    expect(document.activeElement).toBe(clearBtn)
+
+    await click(clearBtn)
+
+    expect(searchInput.value).toBe('')
+    expect(el('button[aria-label="Clear search"]')).toBeNull()
+    expect(document.activeElement).toBe(searchInput)
+  })
+})
+
+describe('AdminReportsPage department scorecard', () => {
+  it('renders the Municipal Department Performance & SLA Scorecard card', async () => {
+    await emit(latest(), page(make(3)))
+
+    const scorecard = el('[data-testid="department-scorecard"]')
+    expect(scorecard).not.toBeNull()
+    expect(scorecard.textContent).toContain('Department Performance & SLA Scorecard')
   })
 })

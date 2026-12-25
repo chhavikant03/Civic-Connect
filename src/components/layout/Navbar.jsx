@@ -1,12 +1,12 @@
 import { resolveCitizenComplaintDocumentId } from '@/firebase/complaintReferences'
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import { Menu, Bell, BellRing, Search } from 'lucide-react'
 import { collection, query, where, onSnapshot } from 'firebase/firestore'
 import { db } from '@/firebase/services'
 import { useAuth } from '@/hooks/useAuth'
 import { useSpotlightSearch } from '@/contexts/SpotlightContext'
 import { ThemeToggle } from '@/components/common/ThemeToggle'
-import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import { UserAvatar } from '@/components/common/UserAvatar'
 import { Button } from '@/components/ui/button'
 import { useLanguage } from '@/contexts/LanguageContext'
 import {
@@ -28,6 +28,9 @@ import {
   showNativeNotification,
   getPushPermissionStatus,
   requestPushPermission,
+  applyAdminReceipts,
+  subscribeAdminReceipts,
+  markAdminNotificationsAsRead,
 } from '@/firebase/notifications'
 
 const icons = {
@@ -42,20 +45,28 @@ export function Navbar({ onMenuClick }) {
   const { openSearch } = useSpotlightSearch()
   const { language, setLanguage, t } = useLanguage()
 
-  const [unreadCount, setUnreadCount] = useState(0)
   const [recentNotifications, setRecentNotifications] = useState([])
+  const [liveAnnouncement, setLiveAnnouncement] = useState('')
+  const [adminReceipts, setAdminReceipts] = useState({})
+  const displayNotifications = useMemo(() => user?.role === 'admin'
+    ? applyAdminReceipts(recentNotifications, adminReceipts)
+    : recentNotifications, [user?.role, recentNotifications, adminReceipts])
+  const unreadCount = displayNotifications.filter((notification) => !notification.read).length
   const [permissionStatus, setPermissionStatus] = useState(() =>
     getPushPermissionStatus()
   )
   const [requestingPush, setRequestingPush] = useState(false)
 
   const seenIds = useRef(new Set())
+  const announcedStatusByIssue = useRef(new Map())
 
   useEffect(() => {
     if (!user?.uid) return
 
     // Reset notification tracking when the signed-in account changes.
     seenIds.current = new Set()
+    announcedStatusByIssue.current = new Map()
+    setLiveAnnouncement('')
 
     let isInitialSnapshot = true
 
@@ -81,7 +92,6 @@ export function Navbar({ onMenuClick }) {
         })
 
         setRecentNotifications(list)
-        setUnreadCount(list.filter((notification) => !notification.read).length)
 
         // The initial snapshot contains existing notifications.
         // Track them without showing alerts or playing sounds.
@@ -109,6 +119,24 @@ export function Navbar({ onMenuClick }) {
 
           const data = change.doc.data()
           const icon = icons[data.type] || '🔔'
+
+          // Announce new complaint status updates to screen readers.
+          if (data.type === 'status_update') {
+            const issueKey = data.issueId || change.doc.id
+            const announcement = [data.title, data.message]
+              .filter(Boolean)
+              .join('. ')
+              .trim()
+
+            if (
+              announcement &&
+              announcedStatusByIssue.current.get(issueKey) !== announcement
+            ) {
+              announcedStatusByIssue.current.set(issueKey, announcement)
+              setLiveAnnouncement('')
+              window.setTimeout(() => setLiveAnnouncement(announcement), 50)
+            }
+          }
 
           // Show an in-app notification.
           toast(`${icon} ${data.title}\n${data.message}`, {
@@ -151,14 +179,49 @@ export function Navbar({ onMenuClick }) {
     return unsub
   }, [user?.uid, user?.role])
 
-  const initials = user?.name
-    ? user.name
-        .split(' ')
-        .map((name) => name[0])
-        .join('')
-        .toUpperCase()
-        .slice(0, 2)
-    : 'U'
+  useEffect(() => {
+    if (!user?.uid || getPushPermissionStatus() !== 'granted') return
+    if (
+      typeof navigator === 'undefined' ||
+      !('serviceWorker' in navigator) ||
+      typeof navigator.serviceWorker.getRegistrations !== 'function'
+    ) {
+      return
+    }
+
+    let active = true
+    ;(async () => {
+      try {
+        const registrations = await navigator.serviceWorker.getRegistrations()
+        const hasScopedRegistration = registrations.some((reg) => {
+          try {
+            return new URL(reg.scope).pathname.startsWith('/firebase-cloud-messaging-push-scope')
+          } catch {
+            return false
+          }
+        })
+        let synced = false
+        try {
+          synced = typeof localStorage !== 'undefined' &&
+            localStorage.getItem(`civic-connect-fcm-scope-v1-${user.uid}`) === '1'
+        } catch {
+          synced = false
+        }
+        if (hasScopedRegistration && synced) return
+
+        const preferences = await loadNotificationPreferences(user.uid)
+        if (!preferences.push || !active) return
+
+        await requestPushPermission(user.uid)
+      } catch {
+        // Silent best-effort token renewal after service worker scope migration
+      }
+    })()
+
+    return () => {
+      active = false
+    }
+  }, [user?.uid])
 
   const handleLogout = async () => {
     await logout()
@@ -181,6 +244,14 @@ export function Navbar({ onMenuClick }) {
 
     // Preserve existing admin navigation.
     if (user?.role === 'admin') {
+      if (!notification.read) {
+        try {
+          await markAdminNotificationsAsRead([notification.id], user.uid)
+        } catch (error) {
+          console.error('Unable to mark admin notification as read:', error)
+          toast.error('Could not mark notification as read.')
+        }
+      }
       navigate(`/admin/reports/${notification.issueId}`)
       return
     }
@@ -237,6 +308,10 @@ export function Navbar({ onMenuClick }) {
 
   return (
     <header className="sticky top-0 z-30 flex h-16 items-center gap-4 border-b border-gray-200 bg-white/80 px-4 backdrop-blur-xl dark:border-gray-800 dark:bg-gray-950/80 sm:px-6">
+      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {liveAnnouncement}
+      </span>
+
       <Button
         variant="ghost"
         size="icon"
@@ -378,12 +453,12 @@ export function Navbar({ onMenuClick }) {
 
           {/* Recent notifications preview */}
           <div className="max-h-80 divide-y divide-gray-100 overflow-y-auto dark:divide-gray-800">
-            {recentNotifications.length === 0 ? (
+            {displayNotifications.length === 0 ? (
               <div className="py-8 text-center text-xs text-gray-500 dark:text-gray-400">
                 {t('noNotifications')}
               </div>
             ) : (
-              recentNotifications.slice(0, 5).map((notification) => (
+              displayNotifications.slice(0, 5).map((notification) => (
                 <div
                   key={notification.id}
                   onClick={() =>
@@ -440,10 +515,19 @@ export function Navbar({ onMenuClick }) {
           <Button
             variant="ghost"
             className="relative h-9 w-9 rounded-full p-0"
+            aria-label={user?.name || t('profile')}
           >
-            <Avatar className="h-9 w-9">
-              <AvatarFallback>{initials}</AvatarFallback>
-            </Avatar>
+            <UserAvatar
+              src={user?.photoURL}
+              name={user?.name}
+              alt={
+                user?.name
+                  ? `${user.name} ${t('profilePhotoAlt')}`
+                  : t('profilePhotoAlt')
+              }
+              className="h-9 w-9 ring-1 ring-gray-200 dark:ring-gray-700"
+              fallbackClassName="bg-primary-100 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300 text-xs font-semibold"
+            />
           </Button>
         </DropdownMenuTrigger>
 
