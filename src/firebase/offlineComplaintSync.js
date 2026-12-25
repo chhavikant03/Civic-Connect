@@ -5,7 +5,7 @@ import {
 import { db, ensureAppCheckToken } from './services'
 import { addComplaintEventToBatch } from './complaintEvents'
 import { deleteComplaintEvidence, listComplaintAttemptEvidence } from './storage'
-import { applyOptimisticMutation, generateIdempotencyKey } from '@/utils/offlineConcurrency'
+import { applyOptimisticMutation, generateIdempotencyKey, normalizeExpectedVersion } from '@/utils/offlineConcurrency'
 import {
   checkSubmissionSession, cleanEvidence, prepareComplaint, stageComplaint, translateReport, uploadEvidence,
 } from './complaintSubmission'
@@ -41,9 +41,7 @@ export function syncOfflineComplaint(complaint, session, options = {}) {
   const receiptRef = doc(db, 'users', userId, 'offlineComplaintReceipts', localId)
   const idempotencyKey =
     complaint?.idempotencyKey || generateIdempotencyKey(localId, operationType)
-  const expectedVersion = Number.isInteger(Number(complaint?.expectedVersion))
-    ? Number(complaint.expectedVersion)
-    : 1
+  const expectedVersion = normalizeExpectedVersion(complaint?.expectedVersion)
   const deleteEvidence = options.deleteEvidence || deleteComplaintEvidence
   const listAttemptEvidence = options.listAttemptEvidence || listComplaintAttemptEvidence
   const previousAttempts = Array.isArray(complaint.evidenceAttemptIds)
