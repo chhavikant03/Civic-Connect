@@ -6,6 +6,11 @@
 import { onDocumentCreated } from 'firebase-functions/v2/firestore'
 import { getApps, initializeApp } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
+import {
+  GEMINI_API_ENDPOINT,
+  fetchMediaAsInlineData,
+  isAllowedMediaUrl,
+} from './mediaFetch.js'
 
 export const DEPARTMENT_CATEGORIES = {
   Roads: 'Potholes & Road Damage',
@@ -49,9 +54,11 @@ export function normalizeSeverity(severity) {
  * @param {Object} [options]
  */
 export async function triageImagePayload({ imageUrl, mimeType = 'image/jpeg', filename = '' }, options = {}) {
-  const apiKey = options.geminiApiKey || process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY
+  // Backend functions must only read server-scoped GEMINI_API_KEY (never VITE_GEMINI_API_KEY).
+  const apiKey = options.geminiApiKey || process.env.GEMINI_API_KEY
+  const fetchFn = options.fetchFn || (typeof fetch === 'function' ? fetch : null)
 
-  if (apiKey && options.fetchFn) {
+  if (apiKey && fetchFn) {
     try {
       const prompt = `Analyze this civic issue photo. Output strict JSON with:
 category: one of [Roads, Water, Sanitation, Electricity, Public Safety]
@@ -60,23 +67,41 @@ severity: one of [Low, Medium, High, Urgent]
 suggestedTitle: short title
 suggestedDescription: short description`
 
-      const response = await options.fetchFn(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
-              {
-                parts: [
-                  { text: prompt },
-                  { image_url: imageUrl },
-                ],
-              },
-            ],
-          }),
-        }
-      )
+      const parts = [{ text: prompt }]
+
+      if (options.inlineImageBase64) {
+        parts.push({
+          inlineData: {
+            mimeType,
+            data: options.inlineImageBase64,
+          },
+        })
+      } else if (imageUrl && isAllowedMediaUrl(imageUrl, options.allowedHosts)) {
+        const inlineData = await fetchMediaAsInlineData(imageUrl, {
+          expectedMimePrefix: 'image/',
+          fallbackMimeType: mimeType,
+          maxBytes: options.maxMediaBytes,
+          allowedHosts: options.allowedHosts,
+          fetchFn: options.mediaFetchFn || fetchFn,
+        })
+        parts.push({ inlineData })
+      } else if (options.strictMediaUrl) {
+        throw new Error(`Untrusted or missing image URL: ${imageUrl || 'empty'}`)
+      }
+
+      const response = await fetchFn(GEMINI_API_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          contents: [{ parts }],
+          generationConfig: {
+            responseMimeType: 'application/json',
+          },
+        }),
+      })
 
       if (response.ok) {
         const data = await response.json()

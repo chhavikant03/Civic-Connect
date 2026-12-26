@@ -1,4 +1,9 @@
 import { describe, it, expect, vi } from 'vitest'
+
+vi.mock('firebase-functions/v2/firestore', () => ({ onDocumentCreated: vi.fn((_path, handler) => handler) }))
+vi.mock('firebase-admin/app', () => ({ getApps: () => [], initializeApp: vi.fn() }))
+vi.mock('firebase-admin/firestore', () => ({ getFirestore: vi.fn() }))
+
 import {
   normalizeSeverity,
   triageImagePayload,
