@@ -301,7 +301,7 @@ export function AdminComplaintDetailsPage() {
       await applyRetentionHold(
         id,
         { reason: holdReason, notes: holdNotes },
-        user
+        authUser
       )
       toast.success('Evidence retention hold applied successfully')
       setHoldModalOpen(false)
@@ -324,7 +324,7 @@ export function AdminComplaintDetailsPage() {
       await releaseRetentionHold(
         id,
         { reason },
-        user
+        authUser
       )
       toast.success('Retention hold released successfully')
     } catch (err) {

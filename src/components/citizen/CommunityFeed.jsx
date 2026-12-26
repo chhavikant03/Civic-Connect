@@ -13,6 +13,7 @@ import {
   createCommentSubscriptionManager,
   postIssueComment,
 } from '@/firebase/communityComments'
+import { getUpvoteState, toggleUpvote } from '@/firebase/endorseComplaint'
 import { useAuth } from '@/contexts/AuthContext'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { DepartmentCrest, CategoryAvatar } from '@/components/common/DepartmentCrest'

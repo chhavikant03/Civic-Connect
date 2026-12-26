@@ -679,7 +679,7 @@ describe('Firestore Security Rules (Issue #20 Hardening)', () => {
         runTransaction(db, async (tx) => {
           const snap = await tx.get(ref)
           tx.update(ref, {
-            upvotedBy: [...snap.data().upvotedBy, 'citizen-bob'],
+            upvoterUids: [...snap.data().upvotedBy, 'citizen-bob'],
             upvotesCount: snap.data().upvotesCount + 1,
             updatedAt: serverTimestamp(),
           })
@@ -690,8 +690,8 @@ describe('Firestore Security Rules (Issue #20 Hardening)', () => {
         runTransaction(db, async (tx) => {
           const snap = await tx.get(ref)
           tx.update(ref, {
-            upvotedBy: [...snap.data().upvotedBy, 'citizen-bob', 'citizen-victim'],
-            upvotesCount: snap.data().upvotesCount + 2,
+            upvoterUids: [...snap.data().upvoterUids, 'citizen-victim'],
+            upvotesCount: snap.data().upvotesCount + 1,
             updatedAt: serverTimestamp(),
           })
         })
@@ -700,21 +700,42 @@ describe('Firestore Security Rules (Issue #20 Hardening)', () => {
       await assertSucceeds(
         runTransaction(db, async (tx) => {
           const snap = await tx.get(ref)
-          const next = snap.data().upvotedBy.filter((uid) => uid !== 'citizen-bob')
+          const next = snap.data().upvoterUids.filter((uid) => uid !== 'citizen-bob')
           tx.update(ref, {
-            upvotedBy: next,
+            upvoterUids: next,
             upvotesCount: snap.data().upvotesCount - 1,
           })
         })
       )
     })
 
+    it.each([['another citizen', bob, 'citizen-bob'], ['the reporter', alice, 'citizen-alice']])(
+      'allows %s to add and remove an upvote with its receipt and shard',
+      async (_name, client, uid) => {
+        const db = client()
+        const ref = doc(db, 'issues', 'issue-pending-alice')
+        const receipt = doc(ref, 'upvotes', uid)
+        const shard = doc(ref, 'upvoteShards', '1')
+
+        await assertSucceeds(runTransaction(db, async (tx) => {
+          tx.set(receipt, { uid, createdAt: serverTimestamp() })
+          tx.set(shard, { count: 1, updatedAt: serverTimestamp() })
+          tx.update(ref, { upvoterUids: [uid], upvotesCount: 1, updatedAt: serverTimestamp() })
+        }))
+        await assertSucceeds(runTransaction(db, async (tx) => {
+          tx.delete(receipt)
+          tx.update(shard, { count: 0, updatedAt: serverTimestamp() })
+          tx.update(ref, { upvoterUids: [], upvotesCount: 0, updatedAt: serverTimestamp() })
+        }))
+      }
+    )
+
     it('DENIES forged upvote timestamps and arbitrary counter inflation', async () => {
       const db = bob()
       const ref = doc(db, 'issues', 'issue-pending-alice')
       await assertFails(
         updateDoc(ref, {
-          upvotedBy: ['citizen-bob'],
+          upvoterUids: ['citizen-bob'],
           upvotesCount: 1,
           updatedAt: Timestamp.fromMillis(Date.now() - 60000),
         })

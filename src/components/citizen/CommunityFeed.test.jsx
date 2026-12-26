@@ -37,7 +37,7 @@ vi.mock('@/firebase/services', () => ({
   db: {},
 }))
 
-vi.mock('@/firebase/upvotes', () => ({
+vi.mock('@/firebase/endorseComplaint', () => ({
   getUpvoteState: (...args) => mockGetUpvoteState(...args),
   toggleUpvote: (...args) => mockToggleUpvote(...args),
 }))
@@ -249,9 +249,33 @@ describe('CommunityFeed', () => {
       upvoteButton.click()
     })
 
-    // CommunityFeed handles the upvote click without crashing and rolls back if the backend call fails
-    expect(upvoteButton.getAttribute('aria-pressed')).toBe('false')
+    expect(mockToggleUpvote).toHaveBeenCalledWith('issue-1', 'user-1')
+    expect(upvoteButton.getAttribute('aria-pressed')).toBe('true')
+    expect(upvoteButton.textContent).toContain('6')
+    expect(mockToastError).not.toHaveBeenCalled()
+  })
+
+  it('shows a saved upvote and rolls back when removing it fails', async () => {
+    mockGetUpvoteState.mockResolvedValue({ upvoted: true, upvotesCount: 5 })
+    mockToggleUpvote.mockRejectedValue(new Error('unavailable'))
+
+    await act(async () => {
+      root.render(<CommunityFeed />)
+    })
+    await act(async () => {
+      emitSnapshot([{ id: 'issue-1', title: 'Leaking water main', status: 'pending', upvotesCount: 5 }])
+    })
+
+    const upvoteButton = container.querySelector('button[aria-pressed]')
+    expect(upvoteButton.getAttribute('aria-pressed')).toBe('true')
+
+    await act(async () => {
+      upvoteButton.click()
+    })
+
+    expect(upvoteButton.getAttribute('aria-pressed')).toBe('true')
     expect(upvoteButton.textContent).toContain('5')
+    expect(mockToastError).toHaveBeenCalledWith('failedUpdateUpvote')
   })
 
   it('prompts login and does not call toggleUpvote when unauthenticated', async () => {

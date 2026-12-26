@@ -73,29 +73,29 @@ test('citizen can toggle upvote atomically (+1) and remove upvote (-1)', async (
 
   // 1. Add upvote
   await updateDoc(issue(voter, id), {
-    upvotedBy: [voterUid],
+    upvoterUids: [voterUid],
     upvotesCount: 1,
   })
 
   let snap = await getDoc(issue(voter, id))
-  assert.deepEqual(snap.data().upvotedBy, [voterUid])
+  assert.deepEqual(snap.data().upvoterUids, [voterUid])
   assert.equal(snap.data().upvotesCount, 1)
 
   // 2. Remove upvote
   await updateDoc(issue(voter, id), {
-    upvotedBy: [],
+    upvoterUids: [],
     upvotesCount: 0,
   })
 
   snap = await getDoc(issue(voter, id))
-  assert.deepEqual(snap.data().upvotedBy, [])
+  assert.deepEqual(snap.data().upvoterUids, [])
   assert.equal(snap.data().upvotesCount, 0)
 })
 
 test('citizen CANNOT forge upvotes for another citizen', async () => {
   const id = await seedIssue()
   await denied(updateDoc(issue(voter, id), {
-    upvotedBy: [otherUid],
+    upvoterUids: [otherUid],
     upvotesCount: 1,
   }))
 })
@@ -103,12 +103,12 @@ test('citizen CANNOT forge upvotes for another citizen', async () => {
 test('citizen CANNOT tamper with title or status during upvoting', async () => {
   const id = await seedIssue()
   await denied(updateDoc(issue(voter, id), {
-    upvotedBy: [voterUid],
+    upvoterUids: [voterUid],
     upvotesCount: 1,
     title: 'Hacked title',
   }))
   await denied(updateDoc(issue(voter, id), {
-    upvotedBy: [voterUid],
+    upvoterUids: [voterUid],
     upvotesCount: 1,
     status: 'Resolved',
   }))

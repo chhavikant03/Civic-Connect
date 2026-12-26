@@ -169,6 +169,12 @@ export async function endorseComplaint(id, uid, options = {}) {
   }
 }
 
+// Same shard for the same user, so removing an upvote lowers the counter it raised.
+function selectUserShardId(uid, shardCount) {
+  const sum = Array.from(uid).reduce((total, char) => total + char.charCodeAt(0), 0)
+  return selectShardId(shardCount, () => (sum % 100) / 100)
+}
+
 /**
  * Toggles a per-user upvote receipt at `/issues/{id}/upvotes/{uid}` and
  * updates a distributed shard under `/issues/{id}/upvoteShards/{shardId}`,
@@ -181,7 +187,7 @@ export async function toggleUpvote(issueId, uid, options = {}) {
   const firestoreDb = options.customDb || db
   const issueRef = doc(firestoreDb, 'issues', issueId)
   const receiptRef = doc(firestoreDb, 'issues', issueId, 'upvotes', uid)
-  const shardId = options.shardId ?? selectShardId(options.shardCount)
+  const shardId = options.shardId ?? selectUserShardId(uid, options.shardCount)
   const shardRef = doc(firestoreDb, 'issues', issueId, 'upvoteShards', shardId)
 
   const txResult = await runTransaction(firestoreDb, async (transaction) => {
@@ -211,9 +217,9 @@ export async function toggleUpvote(issueId, uid, options = {}) {
       if (receiptSnap.exists()) {
         transaction.delete(receiptRef)
       }
-      if (shardSnap.exists()) {
+      if (currentShardCount > 0) {
         transaction.update(shardRef, {
-          count: Math.max(0, currentShardCount - 1),
+          count: currentShardCount - 1,
           updatedAt: serverTimestamp(),
         })
       }
@@ -270,9 +276,8 @@ export async function getUpvoteState(issueId, uid, options = {}) {
       : Promise.resolve(null),
   ])
 
-  const count = !shardsSnap.empty
-    ? sumShardCounts(shardsSnap.docs)
-    : (typeof options.fallbackCount === 'number' ? options.fallbackCount : 0)
+  // Older complaints have votes that were never counted in shards.
+  const count = Math.max(sumShardCounts(shardsSnap.docs), options.fallbackCount || 0)
 
   return {
     upvotesCount: count,
