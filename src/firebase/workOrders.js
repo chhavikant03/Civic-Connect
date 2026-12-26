@@ -1,18 +1,22 @@
 import {
   collection,
   doc,
-  addDoc,
   updateDoc,
   onSnapshot,
   query,
   where,
   orderBy,
+  limit,
+  runTransaction,
   serverTimestamp,
   writeBatch,
 } from 'firebase/firestore'
 import { db } from './services'
 import { buildComplaintEvent } from './complaintEvents'
 import { addNotificationToBatch } from './notifications'
+
+export const DEFAULT_WORK_ORDER_LIMIT = 50
+export const DISPATCHABLE_ISSUE_STATUSES = Object.freeze(['Pending', 'Reopened'])
 
 export const WORK_ORDER_STATUSES = Object.freeze([
   'Draft',
@@ -27,19 +31,31 @@ export const FIELD_PROGRESS_STATES = Object.freeze([
   'Work In Progress',
 ])
 
+function normalizeTicketIds(ticketIds) {
+  if (!Array.isArray(ticketIds)) return []
+  return [...new Set(ticketIds.map((id) => String(id || '').trim()).filter(Boolean))]
+}
+
 /**
- * Creates and optionally dispatches a Work Order document in Firestore `workOrders`.
+ * Atomically creates and optionally dispatches a Work Order document in Firestore `workOrders`.
+ * When `assignedCrewId` and `ticketIds` are supplied, every ticket is validated inside a
+ * single Firestore transaction before any write occurs, preventing partial dispatch state.
+ * Audit events (`issues/{issueId}/events`) and officer/citizen notifications are committed atomically.
  */
-export async function createWorkOrder(workOrderData, actorUid = null, customDb = db) {
+export async function createWorkOrder(workOrderData = {}, actorUid = null, customDb = db) {
+  const uniqueTicketIds = normalizeTicketIds(workOrderData.ticketIds)
+  const assignedCrewId = String(workOrderData.assignedCrewId || '').trim()
+  const shouldDispatch = Boolean(assignedCrewId && uniqueTicketIds.length > 0)
+
   const payload = {
     wardId: workOrderData.wardId || 'WARD-01',
     wardName: workOrderData.wardName || workOrderData.wardId || 'Ward',
     department: workOrderData.department || 'General Municipal Operations',
-    assignedCrewId: workOrderData.assignedCrewId || '',
+    assignedCrewId,
     assignedCrewName: workOrderData.assignedCrewName || '',
-    ticketIds: Array.isArray(workOrderData.ticketIds) ? workOrderData.ticketIds : [],
+    ticketIds: uniqueTicketIds,
     stops: Array.isArray(workOrderData.stops) ? workOrderData.stops : [],
-    status: workOrderData.assignedCrewId ? 'Dispatched' : (workOrderData.status || 'Draft'),
+    status: assignedCrewId ? 'Dispatched' : (workOrderData.status || 'Draft'),
     fieldProgressStatus: workOrderData.fieldProgressStatus || 'En Route',
     scheduledDate: workOrderData.scheduledDate || new Date().toISOString().slice(0, 10),
     createdBy: actorUid || null,
@@ -47,38 +63,120 @@ export async function createWorkOrder(workOrderData, actorUid = null, customDb =
     updatedAt: serverTimestamp(),
   }
 
-  const ref = await addDoc(collection(customDb, 'workOrders'), payload)
+  const workOrderRef = doc(collection(customDb, 'workOrders'))
 
-  // If dispatched immediately to a crew, assign the clustered tickets to that officer
-  if (payload.assignedCrewId && payload.ticketIds.length > 0) {
-    try {
-      const batch = writeBatch(customDb)
-      const now = serverTimestamp()
-      for (const issueId of payload.ticketIds) {
-        const issueRef = doc(customDb, 'issues', issueId)
-        batch.update(issueRef, {
-          assignedOfficerId: payload.assignedCrewId,
-          assignedOfficerUid: payload.assignedCrewId,
-          workOrderId: ref.id,
-          department: payload.department,
-          status: 'In Progress',
-          updatedAt: now,
-        })
-      }
-      await batch.commit()
-    } catch (err) {
-      console.warn('Partial issue assignment during work order creation:', err?.message || err)
-    }
+  if (!shouldDispatch) {
+    await runTransaction(customDb, async (transaction) => {
+      transaction.set(workOrderRef, payload)
+    })
+    return { id: workOrderRef.id, ...payload }
   }
 
-  return { id: ref.id, ...payload }
+  const result = await runTransaction(customDb, async (transaction) => {
+    const issueRefs = uniqueTicketIds.map((issueId) => doc(customDb, 'issues', issueId))
+    // Firestore requires all reads to complete before staging any writes.
+    const snapshots = await Promise.all(issueRefs.map((ref) => transaction.get(ref)))
+
+    const conflicts = []
+    const validIssues = []
+
+    for (let i = 0; i < uniqueTicketIds.length; i++) {
+      const issueId = uniqueTicketIds[i]
+      const snap = snapshots[i]
+      if (!snap.exists()) {
+        conflicts.push({ issueId, reason: 'missing' })
+        continue
+      }
+      const data = snap.data() || {}
+      const status = String(data.status || 'Pending')
+      if (!DISPATCHABLE_ISSUE_STATUSES.includes(status)) {
+        conflicts.push({ issueId, reason: `invalid_status:${status}` })
+        continue
+      }
+      validIssues.push({ issueId, ref: issueRefs[i], data, previousStatus: status })
+    }
+
+    if (conflicts.length > 0) {
+      const detail = conflicts.map((c) => `${c.issueId} (${c.reason})`).join(', ')
+      const error = new Error(`Cannot atomically dispatch work order due to ticket conflicts: ${detail}`)
+      error.code = 'WORK_ORDER_DISPATCH_CONFLICT'
+      error.conflicts = conflicts
+      throw error
+    }
+
+    const now = serverTimestamp()
+    transaction.set(workOrderRef, payload)
+
+    for (const item of validIssues) {
+      transaction.update(item.ref, {
+        assignedOfficerId: assignedCrewId,
+        assignedOfficerUid: assignedCrewId,
+        workOrderId: workOrderRef.id,
+        department: payload.department,
+        status: 'In Progress',
+        updatedAt: now,
+      })
+
+      const eventRef = doc(collection(customDb, `issues/${item.issueId}/events`))
+      transaction.set(
+        eventRef,
+        buildComplaintEvent({
+          actorUid: actorUid || 'admin',
+          action: 'Dispatched via Work Order',
+          previousStatus: item.previousStatus,
+          newStatus: 'In Progress',
+          remarks: `Assigned to crew ${payload.assignedCrewName || assignedCrewId} under Work Order ${workOrderRef.id}.`,
+        })
+      )
+
+      if (item.data.reportedBy) {
+        addNotificationToBatch(
+          transaction,
+          {
+            recipientUid: item.data.reportedBy,
+            recipientRole: 'citizen',
+            senderUid: actorUid || 'admin',
+            issueId: item.data.complaintId || item.issueId,
+            type: 'status_update',
+            title: 'Field Crew Dispatched',
+            message: `Your complaint has been dispatched to ${payload.department} (Work Order ${workOrderRef.id}).`,
+          },
+          customDb
+        )
+      }
+    }
+
+    addNotificationToBatch(
+      transaction,
+      {
+        recipientUid: assignedCrewId,
+        recipientRole: 'officer',
+        senderUid: actorUid || 'admin',
+        issueId: workOrderRef.id,
+        type: 'work_order_dispatched',
+        title: 'New Work Order Assigned',
+        message: `You have been assigned Work Order ${workOrderRef.id} with ${validIssues.length} ticket(s).`,
+      },
+      customDb
+    )
+
+    return { dispatchedCount: validIssues.length }
+  })
+
+  return { id: workOrderRef.id, ...payload, dispatchedCount: result.dispatchedCount }
 }
 
 /**
- * Subscribes to all work orders ordered by creation time descending.
+ * Subscribes to work orders ordered by creation time descending, bounded by `pageLimit`.
  */
-export function subscribeWorkOrders(onData, onError, customDb = db) {
-  const q = query(collection(customDb, 'workOrders'), orderBy('createdAt', 'desc'))
+export function subscribeWorkOrders(
+  onData,
+  onError,
+  customDb = db,
+  { pageLimit = DEFAULT_WORK_ORDER_LIMIT } = {}
+) {
+  const safeLimit = Math.max(1, Math.min(200, Number(pageLimit) || DEFAULT_WORK_ORDER_LIMIT))
+  const q = query(collection(customDb, 'workOrders'), orderBy('createdAt', 'desc'), limit(safeLimit))
   return onSnapshot(
     q,
     (snap) => {
@@ -89,14 +187,25 @@ export function subscribeWorkOrders(onData, onError, customDb = db) {
 }
 
 /**
- * Subscribes to work orders assigned to a specific field officer/crew.
+ * Subscribes to work orders assigned to a specific field officer/crew, bounded by `pageLimit`.
  */
-export function subscribeOfficerWorkOrders(crewId, onData, onError, customDb = db) {
+export function subscribeOfficerWorkOrders(
+  crewId,
+  onData,
+  onError,
+  customDb = db,
+  { pageLimit = DEFAULT_WORK_ORDER_LIMIT } = {}
+) {
   if (!crewId) {
     onData([])
     return () => {}
   }
-  const q = query(collection(customDb, 'workOrders'), where('assignedCrewId', '==', crewId))
+  const safeLimit = Math.max(1, Math.min(200, Number(pageLimit) || DEFAULT_WORK_ORDER_LIMIT))
+  const q = query(
+    collection(customDb, 'workOrders'),
+    where('assignedCrewId', '==', crewId),
+    limit(safeLimit)
+  )
   return onSnapshot(
     q,
     (snap) => {
