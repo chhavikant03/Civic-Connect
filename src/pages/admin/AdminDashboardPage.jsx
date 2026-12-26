@@ -66,6 +66,12 @@ const WorkOrderDispatchPanel = lazy(() =>
   }))
 )
 
+const PreventiveCalendarPanel = lazy(() =>
+  import('@/components/admin/PreventiveCalendarPanel').then((m) => ({
+    default: m.PreventiveCalendarPanel,
+  }))
+)
+
 const statusVariant = {
   Pending: 'destructive',
   'In Progress': 'warning',
@@ -423,9 +429,31 @@ export function AdminDashboardPage() {
         >
           Smart Dispatch &amp; Work Orders
         </button>
+
+        <button
+          onClick={() => setActiveTab('preventive')}
+          data-testid="tab-preventive"
+          className={`py-2 px-4 text-sm font-semibold border-b-2 transition-colors ${
+            activeTab === 'preventive'
+              ? 'border-primary-600 text-primary-600 dark:text-primary-400'
+              : 'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400'
+          }`}
+        >
+          Preventive Calendar
+        </button>
       </div>
 
-      {activeTab === 'work-orders' ? (
+      {activeTab === 'preventive' ? (
+        <Suspense
+          fallback={
+            <div className="h-96 rounded-xl border border-gray-200 dark:border-gray-800 flex items-center justify-center text-gray-500">
+              Loading Preventive Maintenance Calendar...
+            </div>
+          }
+        >
+          <PreventiveCalendarPanel />
+        </Suspense>
+      ) : activeTab === 'work-orders' ? (
         <Suspense
           fallback={
             <div className="h-96 rounded-xl border border-gray-200 dark:border-gray-800 flex items-center justify-center text-gray-500">
