@@ -3,7 +3,8 @@ import { parseCoordinates } from './geo'
 import { parseTimestamp, isSlaBreached } from './sla'
 
 const EMAIL_REGEX = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi
-const PHONE_REGEX = /(\+?\d[\d\s\-().]{7,}\d)/g
+const AADHAAR_SSN_REGEX = /\b\d{4}[-\s]?\d{4}[-\s]?\d{4}\b|\b\d{3}[-\s]?\d{2}[-\s]?\d{4}\b/g
+const PHONE_REGEX = /(\+?\d[\d\s\-().]{6,}\d)/g
 
 /**
  * Rounds a GPS coordinate to 3 decimal places (~100m grid) to protect citizen privacy.
@@ -16,13 +17,20 @@ export function fuzzCoordinate(value, decimals = 3) {
 }
 
 /**
- * Strips emails and phone numbers from free-text fields.
+ * Strips emails, national IDs (Aadhaar/SSN), and 7+ digit phone numbers from free-text fields.
  */
 export function scrubPiiText(text) {
   if (typeof text !== 'string') return ''
-  return text
-    .replace(EMAIL_REGEX, '[REDACTED_EMAIL]')
-    .replace(PHONE_REGEX, '[REDACTED_PHONE]')
+  let out = text
+  if (out.includes('@')) {
+    out = out.replace(EMAIL_REGEX, '[REDACTED_EMAIL]')
+  }
+  return out
+    .replace(AADHAAR_SSN_REGEX, '[REDACTED_ID]')
+    .replace(PHONE_REGEX, (match) => {
+      const digits = match.replace(/\D/g, '')
+      return digits.length >= 7 ? '[REDACTED_PHONE]' : match
+    })
     .trim()
 }
 
