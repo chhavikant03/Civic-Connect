@@ -89,7 +89,20 @@ export async function sendResolutionMessage({
 }) {
   if (!issueId) throw new Error('issueId is required')
   if (!senderId) throw new Error('senderId is required')
-  if (!content || !content.trim()) throw new Error('content is required')
+  if (!['citizen', 'officer', 'admin'].includes(senderRole)) {
+    throw new Error('Invalid chat sender role')
+  }
+  if (!content || typeof content !== 'string' || !content.trim()) {
+    throw new Error('content is required')
+  }
+
+  const allowedQuickActions = Object.values(QUICK_ACTION_PROMPTS)
+    .flat()
+    .map((prompt) => prompt.id)
+
+  if (quickActionType && !allowedQuickActions.includes(quickActionType)) {
+    throw new Error('Invalid chat quick action')
+  }
 
   const cleanContent = sanitizeText(content.trim())
   const encryptedPayload = encryptChatMessage(cleanContent, issueId)
