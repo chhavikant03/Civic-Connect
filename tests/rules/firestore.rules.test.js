@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   assertFails,
   assertSucceeds,
@@ -439,6 +439,34 @@ describe('Firestore Security Rules (Issue #20 Hardening)', () => {
       )
     })
 
+    it('allows only one of two concurrent submissions during the cooldown', async () => {
+      const db = alice()
+
+      const results = await Promise.allSettled([
+        submitClientComplaint(db, 'citizen-alice', 'alice-concurrent-1', makeClientIssue()),
+        submitClientComplaint(db, 'citizen-alice', 'alice-concurrent-2', makeClientIssue()),
+      ])
+
+      expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+      expect(results.filter(result => result.status === 'rejected')).toHaveLength(1)
+    })
+
+    it('rejects client-controlled limiter timestamps and limiter deletion', async () => {
+      const db = alice()
+      const rateLimitRef = doc(db, 'reportRateLimits', 'citizen-alice')
+
+      await assertFails(
+        setDoc(rateLimitRef, {
+          lastSubmittedAt: Timestamp.fromMillis(Date.now() - 120_000),
+        })
+      )
+
+      await assertSucceeds(
+        submitClientComplaint(db, 'citizen-alice', 'alice-limiter-protected', makeClientIssue())
+      )
+
+      await assertFails(deleteDoc(rateLimitRef))
+    })
     it('allows a citizen to report a clean Pending complaint', async () => {
       await assertSucceeds(
         submitClientComplaint(alice(), 'citizen-alice', 'alice-new-issue', makeClientIssue({
