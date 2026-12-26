@@ -23,9 +23,16 @@ export function generateIdempotencyKey(localId, operationType = 'create') {
   return `idem-${normalizedOp}-${p1}${p2}`
 }
 
+export function normalizeExpectedVersion(value, fallback = 1) {
+  if (value === null || value === undefined || value === '') return fallback
+
+  const parsed = Number(value)
+  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : fallback
+}
+
 export function assertExpectedVersion(serverDoc, expectedVersion) {
   const serverVersion = Number(serverDoc?.version ?? 1)
-  const targetVersion = Number(expectedVersion ?? 1)
+  const targetVersion = normalizeExpectedVersion(expectedVersion)
   if (serverVersion !== targetVersion) {
     const err = new Error(
       `Version conflict: expected v${targetVersion}, but server is at v${serverVersion}.`

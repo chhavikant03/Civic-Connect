@@ -3,9 +3,19 @@ import {
   applyOptimisticMutation,
   assertExpectedVersion,
   generateIdempotencyKey,
+  normalizeExpectedVersion,
 } from './offlineConcurrency'
 
 describe('offlineConcurrency OCC & idempotency (Issue #366)', () => {
+  it('normalizes invalid expected versions to the default version', () => {
+    expect(normalizeExpectedVersion(null)).toBe(1)
+    expect(normalizeExpectedVersion('')).toBe(1)
+    expect(normalizeExpectedVersion(0)).toBe(1)
+    expect(normalizeExpectedVersion(-2)).toBe(1)
+    expect(normalizeExpectedVersion('3')).toBe(3)
+    expect(normalizeExpectedVersion(5)).toBe(5)
+  })
+
   it('generates deterministic idempotency keys per localId and operationType', () => {
     const k1 = generateIdempotencyKey('local-123', 'update')
     const k2 = generateIdempotencyKey('local-123', 'update')
