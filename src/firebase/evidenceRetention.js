@@ -661,6 +661,18 @@ export async function executeEvidenceRetentionCleanup({
     }
   }
 
+  // Legal retention holds are absolute: force must never bypass them.
+  if (complaint.retentionHold?.active === true) {
+    return {
+      success: false,
+      complaintId,
+      eligible: false,
+      reason: 'Active retention hold prevents evidence deletion',
+      skipped: true,
+      candidateEvidence: eligibility.candidateEvidence,
+    }
+  }
+
   if (!eligibility.eligible && !force) {
     return {
       success: false,
