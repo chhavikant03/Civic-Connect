@@ -2,11 +2,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   SYNC_STATES,
+  MAX_SYNC_RETRIES,
   calculateBackoffMs,
+  checkOfflineStorageQuota,
+  classifySyncFailure,
   enqueueOfflineSubmission,
   generateLocalReceiptId,
   getPendingSubmissionsForSync,
   getQueuedSubmissions,
+  partitionStaleDeadLetters,
   removeSyncedSubmission,
   subscribeOfflineQueueChanges,
   updateSubmissionState,
@@ -259,5 +263,54 @@ describe('offlineSyncQueue integration & retry logic (Issue #352)', () => {
 
     expect(syncFn).toHaveBeenCalledTimes(2)
     expect(await getQueuedSubmissions('citizen-1')).toHaveLength(0)
+  })
+})
+
+describe('offlineSyncQueue quota & dead-letter management (#637)', () => {
+  it('rejects oversized attachment bundles before touching IndexedDB', async () => {
+    await expect(
+      checkOfflineStorageQuota(20 * 1024 * 1024, { maxAttachmentBytes: 15 * 1024 * 1024 })
+    ).rejects.toMatchObject({ code: 'OFFLINE_ATTACHMENT_TOO_LARGE' })
+  })
+
+  it('rejects enqueue when remaining storage quota lacks safety headroom', async () => {
+    await expect(
+      checkOfflineStorageQuota(4 * 1024 * 1024, {
+        minFreeBytes: 2 * 1024 * 1024,
+        estimateFn: vi.fn().mockResolvedValue({ quota: 10 * 1024 * 1024, usage: 8 * 1024 * 1024 }),
+      })
+    ).rejects.toMatchObject({ code: 'OFFLINE_QUOTA_EXCEEDED', availableBytes: 2 * 1024 * 1024 })
+  })
+
+  it('allows enqueue when sufficient storage quota is available', async () => {
+    const res = await checkOfflineStorageQuota(1024, {
+      estimateFn: vi.fn().mockResolvedValue({ quota: 50 * 1024 * 1024, usage: 10 * 1024 * 1024 }),
+    })
+    expect(res.allowed).toBe(true)
+    expect(res.availableBytes).toBe(40 * 1024 * 1024)
+  })
+
+  it('transitions failed items to DEAD_LETTER after MAX_SYNC_RETRIES', () => {
+    expect(classifySyncFailure(1)).toBe(SYNC_STATES.FAILED)
+    expect(classifySyncFailure(MAX_SYNC_RETRIES - 1)).toBe(SYNC_STATES.FAILED)
+    expect(classifySyncFailure(MAX_SYNC_RETRIES)).toBe(SYNC_STATES.DEAD_LETTER)
+    expect(classifySyncFailure(MAX_SYNC_RETRIES + 3)).toBe(SYNC_STATES.DEAD_LETTER)
+  })
+
+  it('evicts only expired DEAD_LETTER items and retains active/fresh records', () => {
+    const nowMs = Date.UTC(2026, 11, 26, 12, 0, 0)
+    const tenDaysAgo = new Date(nowMs - 10 * 24 * 60 * 60 * 1000).toISOString()
+    const oneHourAgo = new Date(nowMs - 60 * 60 * 1000).toISOString()
+
+    const { retained, evicted } = partitionStaleDeadLetters(
+      [
+        { localId: 'old-dead', syncState: SYNC_STATES.DEAD_LETTER, updatedAt: tenDaysAgo },
+        { localId: 'fresh-dead', syncState: SYNC_STATES.DEAD_LETTER, updatedAt: oneHourAgo },
+        { localId: 'old-queued', syncState: SYNC_STATES.QUEUED, updatedAt: tenDaysAgo },
+      ],
+      { nowMs }
+    )
+    expect(evicted.map((r) => r.localId)).toEqual(['old-dead'])
+    expect(retained.map((r) => r.localId)).toEqual(['fresh-dead', 'old-queued'])
   })
 })

@@ -4,6 +4,17 @@ const DB_NAME = 'civic-connect-report-query-cache'
 const DB_VERSION = 1
 const STORE_NAME = 'report-queries'
 export const REPORT_CACHE_TTL = 10 * 60 * 1000
+export const REPORT_CACHE_INVALIDATED_EVENT = 'civic-report-cache-invalidated'
+
+export async function invalidateReportQueryCache(userId) {
+  if (!userId) return
+  await clearReportQueryCache(userId)
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(
+      new CustomEvent(REPORT_CACHE_INVALIDATED_EVENT, { detail: { userId, invalidatedAt: Date.now() } })
+    )
+  }
+}
 
 function openDatabase() {
   return new Promise((resolve, reject) => {
