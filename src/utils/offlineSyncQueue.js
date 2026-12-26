@@ -17,7 +17,100 @@ export const SYNC_STATES = Object.freeze({
   SYNCING: 'syncing',
   FAILED: 'failed',
   CONFLICT: 'conflict',
+  DEAD_LETTER: 'dead_letter',
 })
+
+export const MAX_SYNC_RETRIES = 5
+export const MAX_QUEUE_ITEMS = 50
+export const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024 // 15 MiB per attachment bundle
+export const DEFAULT_DEAD_LETTER_TTL_MS = 7 * 24 * 60 * 60 * 1000 // 7 days
+export const MIN_FREE_QUOTA_BYTES = 2 * 1024 * 1024 // 2 MiB headroom
+
+export function estimateBlobSize(blob) {
+  if (!blob) return 0
+  if (typeof blob.size === 'number' && Number.isFinite(blob.size)) return blob.size
+  if (typeof blob.byteLength === 'number' && Number.isFinite(blob.byteLength)) return blob.byteLength
+  return 0
+}
+
+/**
+ * Checks whether browser storage quota can accommodate `incomingBytes` with safety headroom.
+ */
+export async function checkOfflineStorageQuota(
+  incomingBytes = 0,
+  {
+    maxAttachmentBytes = MAX_ATTACHMENT_BYTES,
+    minFreeBytes = MIN_FREE_QUOTA_BYTES,
+    estimateFn = typeof navigator !== 'undefined' && navigator.storage?.estimate
+      ? () => navigator.storage.estimate()
+      : null,
+  } = {}
+) {
+  if (incomingBytes > maxAttachmentBytes) {
+    const error = new Error(
+      `Offline attachment bundle (${incomingBytes} bytes) exceeds max allowed size (${maxAttachmentBytes} bytes).`
+    )
+    error.code = 'OFFLINE_ATTACHMENT_TOO_LARGE'
+    throw error
+  }
+
+  if (!estimateFn) {
+    return { allowed: true, availableBytes: null }
+  }
+
+  try {
+    const { quota, usage } = (await estimateFn()) || {}
+    if (typeof quota === 'number' && typeof usage === 'number' && quota > 0) {
+      const availableBytes = Math.max(0, quota - usage)
+      if (availableBytes < incomingBytes + minFreeBytes) {
+        const error = new Error(
+          `Insufficient offline storage quota (${availableBytes} bytes free, need ${incomingBytes + minFreeBytes} bytes).`
+        )
+        error.code = 'OFFLINE_QUOTA_EXCEEDED'
+        error.availableBytes = availableBytes
+        throw error
+      }
+      return { allowed: true, availableBytes }
+    }
+  } catch (err) {
+    if (err?.code === 'OFFLINE_QUOTA_EXCEEDED') throw err
+    // Ignore unsupported/failing quota estimate APIs
+  }
+  return { allowed: true, availableBytes: null }
+}
+
+/**
+ * Determines the next sync state after a failed upload attempt.
+ */
+export function classifySyncFailure(retryCount = 0, maxRetries = MAX_SYNC_RETRIES) {
+  const safeRetries = Math.max(0, Number(retryCount) || 0)
+  return safeRetries >= maxRetries ? SYNC_STATES.DEAD_LETTER : SYNC_STATES.FAILED
+}
+
+/**
+ * Splits queued records into retained vs. evictable stale dead-letter entries.
+ */
+export function partitionStaleDeadLetters(
+  records = [],
+  { maxAgeMs = DEFAULT_DEAD_LETTER_TTL_MS, nowMs = Date.now() } = {}
+) {
+  const retained = []
+  const evicted = []
+  for (const record of Array.isArray(records) ? records : []) {
+    const ts = new Date(record?.updatedAt || record?.createdAt || 0).getTime()
+    const isExpiredDeadLetter =
+      record?.syncState === SYNC_STATES.DEAD_LETTER &&
+      Number.isFinite(ts) &&
+      ts > 0 &&
+      nowMs - ts >= maxAgeMs
+    if (isExpiredDeadLetter) {
+      evicted.push(record)
+    } else {
+      retained.push(record)
+    }
+  }
+  return { retained, evicted }
+}
 
 export const STALE_SYNC_TIMEOUT_MS = 120000
 
@@ -92,10 +185,12 @@ export async function enqueueOfflineSubmission(payload) {
 export async function persistSubmission(payload) {
   if (!payload.userId) throw new Error('Missing submission owner')
   const photoBlob = payload.photoFile || payload.photoBlob || null
+  const audioBlob = payload.audioBlob || payload.audioFile || payload.voiceNote?.blob || null
+  await checkOfflineStorageQuota(estimateBlobSize(photoBlob) + estimateBlobSize(audioBlob))
+
   const photoName = photoBlob?.name || payload.photoName || null
   const photoType = photoBlob?.type || payload.photoType || null
 
-  const audioBlob = payload.audioBlob || payload.audioFile || payload.voiceNote?.blob || null
   const audioDuration = payload.audioDuration ?? payload.voiceNote?.durationSeconds ?? null
   const audioMimeType =
     audioBlob?.type || payload.audioMimeType || payload.voiceNote?.contentType || null
