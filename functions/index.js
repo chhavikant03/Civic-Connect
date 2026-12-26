@@ -55,3 +55,8 @@ export {
   transcribeAndTranslateVoiceNote,
 } from './voiceTranscription.js'
 
+export {
+  generateShiftHandoffDigest,
+  compileShiftHandoffDigest,
+} from './shiftHandoffScheduler.js'
+

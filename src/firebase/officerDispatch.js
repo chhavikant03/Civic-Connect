@@ -1,4 +1,4 @@
-import { collection, getDocs } from 'firebase/firestore'
+import { collection, doc, getDocs, updateDoc } from 'firebase/firestore'
 import { db } from './services'
 import { haversineDistance, parseCoordinates } from '@/utils/geo'
 
@@ -20,6 +20,9 @@ export const DEFAULT_DISPATCH_WEIGHTS = Object.freeze({
 })
 
 export const DEFAULT_MAX_CAPACITY = 10
+export const DEFAULT_MAX_DAILY_DISPATCHES = 8
+export const SHIFT_END_PENALTY_MINUTES = 45
+export const SHIFT_END_CUTOFF_MINUTES = 15
 export const ACTIVE_COMPLAINT_STATUSES = Object.freeze(['Pending', 'In Progress', 'Reopened'])
 
 /**
@@ -265,17 +268,134 @@ export function calculateSlaScore(officerHistoricalStats = null, priority = 'Med
   }
 }
 
+function parseShiftMinutes(hhmm) {
+  if (typeof hhmm !== 'string') return null
+  const match = hhmm.trim().match(/^(\d{1,2}):(\d{2})$/)
+  if (!match) return null
+  const hours = Number(match[1])
+  const mins = Number(match[2])
+  if (hours < 0 || hours > 23 || mins < 0 || mins > 59) return null
+  return hours * 60 + mins
+}
+
+/**
+ * Evaluates officer leave status, daily dispatch cap, and shift boundary proximity.
+ */
+export function evaluateShiftAndFatigueGuard(candidate = {}, nowDate = new Date()) {
+  if (candidate?.onLeave === true) {
+    return {
+      eligible: false,
+      penalty: 0,
+      reason: 'Officer is currently marked on leave',
+      warning: null,
+      minutesToShiftEnd: null,
+    }
+  }
+
+  const maxDailyDispatches =
+    Number(candidate?.maxDailyDispatches) > 0
+      ? Number(candidate.maxDailyDispatches)
+      : DEFAULT_MAX_DAILY_DISPATCHES
+  const dailyDispatchesCount = Math.max(
+    0,
+    Number(candidate?.dailyDispatchesCount ?? candidate?.activeComplaints ?? candidate?.activeCount ?? 0)
+  )
+
+  if (dailyDispatchesCount >= maxDailyDispatches) {
+    return {
+      eligible: false,
+      penalty: 0,
+      reason: `Officer has reached daily dispatch cap (${dailyDispatchesCount}/${maxDailyDispatches})`,
+      warning: null,
+      minutesToShiftEnd: null,
+    }
+  }
+
+  let penalty = 0
+  const warnings = []
+
+  if (dailyDispatchesCount / maxDailyDispatches >= 0.8) {
+    penalty += 15
+    warnings.push(`Approaching daily dispatch cap (${dailyDispatchesCount}/${maxDailyDispatches})`)
+  }
+
+  let minutesToShiftEnd = null
+  const startMin = parseShiftMinutes(candidate?.shiftStart)
+  const endMin = parseShiftMinutes(candidate?.shiftEnd)
+
+  if (startMin !== null && endMin !== null) {
+    const nowMin = nowDate.getHours() * 60 + nowDate.getMinutes()
+    const isOvernight = endMin <= startMin
+    const onShift = isOvernight
+      ? nowMin >= startMin || nowMin < endMin
+      : nowMin >= startMin && nowMin < endMin
+
+    if (!onShift) {
+      return {
+        eligible: false,
+        penalty: 0,
+        reason: `Officer is outside active shift hours (${candidate.shiftStart}–${candidate.shiftEnd})`,
+        warning: null,
+        minutesToShiftEnd: 0,
+      }
+    }
+
+    minutesToShiftEnd = endMin >= nowMin ? endMin - nowMin : 1440 - nowMin + endMin
+    if (minutesToShiftEnd <= SHIFT_END_CUTOFF_MINUTES) {
+      return {
+        eligible: false,
+        penalty: 0,
+        reason: `Officer shift ends in ${minutesToShiftEnd}m (within ${SHIFT_END_CUTOFF_MINUTES}m cutoff)`,
+        warning: null,
+        minutesToShiftEnd,
+      }
+    }
+
+    if (minutesToShiftEnd <= SHIFT_END_PENALTY_MINUTES) {
+      penalty += 20
+      warnings.push(`Shift ends in ${minutesToShiftEnd}m`)
+    }
+  }
+
+  return {
+    eligible: true,
+    penalty,
+    reason: null,
+    warning: warnings.length > 0 ? warnings.join('; ') : null,
+    minutesToShiftEnd,
+  }
+}
+
+/**
+ * Updates shift & fatigue guard fields on `officers/{officerId}`.
+ */
+export async function updateOfficerShiftProfile(
+  officerId,
+  { shiftStart, shiftEnd, maxDailyDispatches, onLeave } = {},
+  customDb = db
+) {
+  if (!officerId) throw new Error('officerId is required')
+  const updates = {}
+  if (shiftStart !== undefined) updates.shiftStart = shiftStart
+  if (shiftEnd !== undefined) updates.shiftEnd = shiftEnd
+  if (maxDailyDispatches !== undefined) updates.maxDailyDispatches = Number(maxDailyDispatches)
+  if (onLeave !== undefined) updates.onLeave = Boolean(onLeave)
+  await updateDoc(doc(customDb, 'officers', officerId), updates)
+}
+
 /**
  * Evaluates candidate dispatch score against a specific complaint.
  */
-export function evaluateCandidateOfficer(candidate, complaint, customWeights = {}) {
+export function evaluateCandidateOfficer(candidate, complaint, customWeights = {}, options = {}) {
   const weights = normalizeWeights(customWeights)
+  const nowDate = options.now instanceof Date ? options.now : new Date()
 
   const active = candidate?.active !== false
   const activeCount = candidate?.activeComplaints ?? candidate?.activeCount ?? 0
   const maxCapacity = candidate?.maxCapacity ?? candidate?.capacity ?? DEFAULT_MAX_CAPACITY
 
   const workload = calculateWorkloadScore(activeCount, maxCapacity)
+  const shiftFatigue = evaluateShiftAndFatigueGuard(candidate, nowDate)
 
   const proximity = calculateProximityScore(
     complaint?.location || { latitude: complaint?.latitude, longitude: complaint?.longitude },
@@ -287,12 +407,14 @@ export function evaluateCandidateOfficer(candidate, complaint, customWeights = {
   const specialization = calculateSpecializationScore(complaint, candidate)
   const sla = calculateSlaScore(candidate?.historicalStats, complaint?.priority)
 
-  // Inactive officer or full capacity makes candidate ineligible
-  const eligible = active && workload.eligible
+  // Inactive officer, full capacity, onLeave, or shift/fatigue exclusion makes candidate ineligible
+  const eligible = active && workload.eligible && shiftFatigue.eligible
 
   let disqualificationReason = null
   if (!active) {
     disqualificationReason = 'Officer is currently marked inactive or off-duty'
+  } else if (!shiftFatigue.eligible) {
+    disqualificationReason = shiftFatigue.reason
   } else if (!workload.eligible) {
     disqualificationReason = `Officer has reached full capacity (${activeCount}/${maxCapacity})`
   }
@@ -323,7 +445,8 @@ export function evaluateCandidateOfficer(candidate, complaint, customWeights = {
     rawWorkload * effectiveWeights.workload +
     rawProximity * effectiveWeights.proximity +
     rawSpecialization * effectiveWeights.specialization +
-    (sla.verified ? rawSla * effectiveWeights.sla : 0)
+    (sla.verified ? rawSla * effectiveWeights.sla : 0) -
+    shiftFatigue.penalty
 
   const finalScore = eligible ? Math.min(100, Math.max(0, Math.round(rawScore))) : 0
 
@@ -334,6 +457,11 @@ export function evaluateCandidateOfficer(candidate, complaint, customWeights = {
     phone: candidate.phone || null,
     department: candidate.department || null,
     ward: candidate.ward || null,
+    shiftStart: candidate.shiftStart || null,
+    shiftEnd: candidate.shiftEnd || null,
+    maxDailyDispatches: candidate.maxDailyDispatches ?? DEFAULT_MAX_DAILY_DISPATCHES,
+    onLeave: Boolean(candidate.onLeave),
+    fatigueWarning: shiftFatigue.warning,
     score: finalScore,
     eligible,
     disqualificationReason,
@@ -377,7 +505,7 @@ export function evaluateCandidateOfficer(candidate, complaint, customWeights = {
 /**
  * Ranks all candidate officers and returns sorted list with top recommendations.
  */
-export function rankCandidateOfficers(candidates = [], complaint = {}, weights = {}) {
+export function rankCandidateOfficers(candidates = [], complaint = {}, weights = {}, options = {}) {
   if (!Array.isArray(candidates) || candidates.length === 0) {
     return {
       recommendations: [],
@@ -386,7 +514,7 @@ export function rankCandidateOfficers(candidates = [], complaint = {}, weights =
     }
   }
 
-  const evaluated = candidates.map((cand) => evaluateCandidateOfficer(cand, complaint, weights))
+  const evaluated = candidates.map((cand) => evaluateCandidateOfficer(cand, complaint, weights, options))
 
   const eligibleCandidates = evaluated.filter((c) => c.eligible)
   const disqualifiedCandidates = evaluated.filter((c) => !c.eligible)
