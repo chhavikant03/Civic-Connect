@@ -285,6 +285,60 @@ export async function broadcastResolutionToUpvoters({
   }
 }
 
+export async function dispatchMessagingStatusReply(
+  { beforeData = {}, afterData = {}, complaintId, trackingId },
+  options = {}
+) {
+  const beforeStatus = String(beforeData?.status || '').trim()
+  const afterStatus = String(afterData?.status || '').trim()
+  const recipientPhone = afterData.reporterPhone || beforeData.reporterPhone
+
+  if (!recipientPhone || !afterStatus || beforeStatus.toLowerCase() === afterStatus.toLowerCase()) {
+    return { sent: false, skipped: true }
+  }
+
+  const channel = afterData.messagingChannel || 'whatsapp'
+  const message = `CivicConnect Update (${trackingId || complaintId}): "${afterData.title || 'Your report'}" status changed from ${beforeStatus || 'Pending'} to ${afterStatus}.`
+
+  const fetchFn = options.fetchFn || (typeof fetch === 'function' ? fetch : null)
+  const twilioSid = process.env.TWILIO_ACCOUNT_SID
+  const twilioToken = process.env.TWILIO_AUTH_TOKEN
+  const twilioFrom = process.env.TWILIO_WHATSAPP_FROM
+
+  if (fetchFn && twilioSid && twilioToken && twilioFrom) {
+    const to = channel === 'whatsapp' && !String(recipientPhone).startsWith('whatsapp:')
+      ? `whatsapp:${recipientPhone}`
+      : recipientPhone
+    const authHeader = `Basic ${Buffer.from(`${twilioSid}:${twilioToken}`).toString('base64')}`
+    const params = new URLSearchParams({ From: twilioFrom, To: to, Body: message })
+    await fetchFn(`https://api.twilio.com/2010-04-01/Accounts/${twilioSid}/Messages.json`, {
+      method: 'POST',
+      headers: { Authorization: authHeader, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: params.toString(),
+    }).catch((err) => console.warn('[MessagingReply] Twilio push failed:', err?.message || err))
+    return { sent: true, provider: 'twilio', to, message }
+  }
+
+  const metaToken = process.env.WHATSAPP_CLOUD_TOKEN
+  const metaPhoneId = process.env.WHATSAPP_PHONE_NUMBER_ID
+  if (fetchFn && metaToken && metaPhoneId) {
+    await fetchFn(`https://graph.facebook.com/v19.0/${metaPhoneId}/messages`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${metaToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        to: String(recipientPhone).replace(/\D/g, ''),
+        type: 'text',
+        text: { body: message },
+      }),
+    }).catch((err) => console.warn('[MessagingReply] Meta Cloud API push failed:', err?.message || err))
+    return { sent: true, provider: 'meta', to: recipientPhone, message }
+  }
+
+  console.info(`[MessagingReply] Fallback status reply (${channel} -> ${recipientPhone}): ${message}`)
+  return { sent: true, provider: 'fallback', to: recipientPhone, message }
+}
+
 /**
  * Pure handler for complaint onUpdate event
  */
@@ -310,6 +364,14 @@ export async function handleComplaintUpdate(change, context = {}, options = {}) 
 
     const beforeStatus = String(beforeData?.status || '').trim().toLowerCase()
     const afterStatus = String(afterData?.status || '').trim().toLowerCase()
+
+    // Push two-way WhatsApp/SMS status-transition reply whenever the ticket status updates
+    if (beforeStatus !== afterStatus && (afterData.reporterPhone || afterData.source === 'whatsapp')) {
+      await dispatchMessagingStatusReply(
+        { beforeData, afterData, complaintId, trackingId },
+        options
+      )
+    }
 
     // Trigger resolution receipt when transitioning to 'resolved'
     const isNowResolved = afterStatus === 'resolved'
