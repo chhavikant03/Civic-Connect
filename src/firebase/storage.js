@@ -2,6 +2,7 @@
 import { listAll, ref, uploadBytes, uploadBytesResumable, getBytes, getDownloadURL, deleteObject } from 'firebase/storage'
 import { storage } from './services'
 import { compressImage } from '@/utils/imageCompression'
+import { computeDHash } from '@/utils/imageHash'
 
 export const MAX_PHOTO_SIZE_BYTES = 5 * 1024 * 1024 // 5MB
 export const ALLOWED_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/jpg']
@@ -639,6 +640,8 @@ export async function uploadResolutionProof(file, complaintId, customStorage = s
     import.meta.env.VITE_MOCK_STORAGE === 'true' &&
     (import.meta.env.MODE !== 'test' || customStorage === storage || !customStorage)
 
+  const phash = await computeDHash(file).catch(() => null)
+
   if (isDevFixture) {
     const downloadUrl = await readFileAsDataURL(file)
     return {
@@ -647,6 +650,7 @@ export async function uploadResolutionProof(file, complaintId, customStorage = s
       filename: cleanFilename,
       contentType,
       size: file.size,
+      ...(phash ? { phash } : {}),
       uploadedAt: new Date().toISOString(),
     }
   }
@@ -661,6 +665,7 @@ export async function uploadResolutionProof(file, complaintId, customStorage = s
       filename: cleanFilename,
       contentType,
       size: file.size,
+      ...(phash ? { phash } : {}),
       uploadedAt: new Date().toISOString(),
     }
   } catch (err) {
@@ -713,6 +718,8 @@ export async function uploadDisputePhoto(file, complaintId, customStorage = stor
     import.meta.env.VITE_MOCK_STORAGE === 'true' &&
     (import.meta.env.MODE !== 'test' || customStorage === storage || !customStorage)
 
+  const phash = await computeDHash(file).catch(() => null)
+
   if (isDevFixture) {
     const downloadUrl = await readFileAsDataURL(file)
     return {
@@ -721,6 +728,7 @@ export async function uploadDisputePhoto(file, complaintId, customStorage = stor
       filename: cleanFilename,
       contentType,
       size: file.size,
+      ...(phash ? { phash } : {}),
       uploadedAt: new Date().toISOString(),
     }
   }
@@ -735,6 +743,7 @@ export async function uploadDisputePhoto(file, complaintId, customStorage = stor
       filename: cleanFilename,
       contentType,
       size: file.size,
+      ...(phash ? { phash } : {}),
       uploadedAt: new Date().toISOString(),
     }
   } catch (err) {
