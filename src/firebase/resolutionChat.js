@@ -17,7 +17,7 @@ import {
   writeBatch,
 } from 'firebase/firestore'
 import { db } from './services'
-import { encryptChatMessage, decryptChatMessage } from '@/utils/chatEncryption'
+import { encryptChatMessageV2, decryptChatMessage, decryptChatMessageV2 } from '@/utils/chatEncryption'
 import { sanitizeText } from '@/utils/sanitize'
 
 export const QUICK_ACTION_PROMPTS = {
@@ -92,7 +92,7 @@ export async function sendResolutionMessage({
   if (!content || !content.trim()) throw new Error('content is required')
 
   const cleanContent = sanitizeText(content.trim())
-  const encryptedPayload = encryptChatMessage(cleanContent, issueId)
+  const encryptedPayload = await encryptChatMessageV2(cleanContent, issueId)
 
   const messagesRef = collection(customDb, 'issues', issueId, 'messages')
   const messageData = {
@@ -152,21 +152,44 @@ export function subscribeToResolutionChat(
   const messagesRef = collection(customDb, 'issues', issueId, 'messages')
   const q = query(messagesRef, orderBy('createdAt', 'asc'))
 
+  let snapshotSeq = 0
+
   return onSnapshot(
     q,
     (snapshot) => {
-      const messages = snapshot.docs.map((docSnap) => {
-        const data = docSnap.data()
-        const decryptedContent = decryptChatMessage(data.content, issueId)
-        return {
-          id: docSnap.id,
-          ...data,
-          decryptedContent,
+      const seq = ++snapshotSeq
+      const hasV2 = snapshot.docs.some((docSnap) => docSnap.data()?.content?.version === 2)
+
+      if (!hasV2) {
+        const messages = snapshot.docs.map((docSnap) => {
+          const data = docSnap.data()
+          return {
+            id: docSnap.id,
+            ...data,
+            decryptedContent: decryptChatMessage(data.content, issueId),
+          }
+        })
+        if (typeof onMessages === 'function') {
+          onMessages(messages)
+        }
+        return
+      }
+
+      Promise.all(
+        snapshot.docs.map(async (docSnap) => {
+          const data = docSnap.data()
+          const decryptedContent = await decryptChatMessageV2(data.content, issueId)
+          return {
+            id: docSnap.id,
+            ...data,
+            decryptedContent,
+          }
+        })
+      ).then((messages) => {
+        if (seq === snapshotSeq && typeof onMessages === 'function') {
+          onMessages(messages)
         }
       })
-      if (typeof onMessages === 'function') {
-        onMessages(messages)
-      }
     },
     (error) => {
       if (typeof onError === 'function') {

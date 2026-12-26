@@ -16,8 +16,11 @@ const AADHAAR_SSN_REGEX = /\b\d{4}[-\s]?\d{4}[-\s]?\d{4}\b|\b\d{3}[-\s]?\d{2}[-\
 export function redactPII(text) {
   if (!text || typeof text !== 'string') return ''
 
-  return text
-    .replace(EMAIL_REGEX, '[REDACTED_EMAIL]')
+  let out = text
+  if (out.includes('@')) {
+    out = out.replace(EMAIL_REGEX, '[REDACTED_EMAIL]')
+  }
+  return out
     .replace(AADHAAR_SSN_REGEX, '[REDACTED_ID]')
     .replace(PHONE_REGEX, (match) => {
       // Avoid redacting small plain integers (e.g. "room 12", "ward 4")
@@ -48,14 +51,45 @@ function deriveComplaintKeySeed(complaintId, keyEpoch = 1, epochSecret = '') {
   return buffer
 }
 
-export function generateEpochSecret() {
-  const bytes = new Uint8Array(32)
-  if (globalThis.crypto?.getRandomValues) {
-    globalThis.crypto.getRandomValues(bytes)
-  } else {
-    for (let i = 0; i < 32; i++) bytes[i] = Math.floor(Math.random() * 256)
+const BASE64_CHUNK_SIZE = 0x8000
+
+/**
+ * Chunk-safe Uint8Array -> Base64 encoding (prevents call-stack overflow on large buffers).
+ */
+export function bytesToBase64(bytes) {
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+  let binary = ''
+  for (let i = 0; i < arr.length; i += BASE64_CHUNK_SIZE) {
+    const chunk = arr.subarray(i, i + BASE64_CHUNK_SIZE)
+    binary += String.fromCharCode(...chunk)
   }
-  return btoa(String.fromCharCode(...bytes))
+  return btoa(binary)
+}
+
+/**
+ * Base64 -> Uint8Array decoding.
+ */
+export function base64ToBytes(b64) {
+  const binary = atob(b64)
+  const out = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i)
+  }
+  return out
+}
+
+function getRandomBytes(length) {
+  const cryptoObj = globalThis.crypto
+  if (!cryptoObj?.getRandomValues) {
+    throw new Error('Cryptographically secure random generator (crypto.getRandomValues) is unavailable.')
+  }
+  const bytes = new Uint8Array(length)
+  cryptoObj.getRandomValues(bytes)
+  return bytes
+}
+
+export function generateEpochSecret() {
+  return bytesToBase64(getRandomBytes(32))
 }
 
 /**
@@ -119,9 +153,9 @@ export async function exportEncryptedKeyBundle(keyRing, passphrase) {
   return {
     version: 2,
     kdf: 'PBKDF2-SHA256',
-    salt: btoa(String.fromCharCode(...salt)),
-    iv: btoa(String.fromCharCode(...iv)),
-    ciphertext: btoa(String.fromCharCode(...new Uint8Array(ciphertext))),
+    salt: bytesToBase64(salt),
+    iv: bytesToBase64(iv),
+    ciphertext: bytesToBase64(new Uint8Array(ciphertext)),
   }
 }
 
@@ -132,9 +166,9 @@ export async function restoreEncryptedKeyBundle(bundle, passphrase) {
   if (!bundle?.ciphertext || !bundle?.salt || !bundle?.iv) {
     throw new Error('Invalid encrypted key bundle.')
   }
-  const salt = Uint8Array.from(atob(bundle.salt), (c) => c.charCodeAt(0))
-  const iv = Uint8Array.from(atob(bundle.iv), (c) => c.charCodeAt(0))
-  const cipherBytes = Uint8Array.from(atob(bundle.ciphertext), (c) => c.charCodeAt(0))
+  const salt = base64ToBytes(bundle.salt)
+  const iv = base64ToBytes(bundle.iv)
+  const cipherBytes = base64ToBytes(bundle.ciphertext)
 
   const aesKey = await derivePassphraseKey(passphrase, salt)
   const decrypted = await globalThis.crypto.subtle.decrypt(
@@ -143,6 +177,96 @@ export async function restoreEncryptedKeyBundle(bundle, passphrase) {
     cipherBytes
   )
   return JSON.parse(new TextDecoder().decode(decrypted))
+}
+
+async function deriveChatAesGcmKey(complaintId, keyEpoch = 1, epochSecret = '') {
+  const subtle = globalThis.crypto?.subtle
+  if (!subtle) {
+    throw new Error('Web Crypto API (crypto.subtle) is unavailable in this environment.')
+  }
+  const enc = new TextEncoder()
+  const keyMaterialSource = `civicconnect_chat_v2:${complaintId || 'default'}:e${keyEpoch}:${epochSecret}`
+  const baseKey = await subtle.importKey(
+    'raw',
+    enc.encode(keyMaterialSource),
+    'HKDF',
+    false,
+    ['deriveKey']
+  )
+  return subtle.deriveKey(
+    {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt: enc.encode(`civicconnect_salt_v2:${complaintId || 'default'}`),
+      info: enc.encode(`resolution-chat-aes-256-gcm:e${keyEpoch}`),
+    },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  )
+}
+
+/**
+ * Encrypts a chat message using authenticated Web Crypto AES-256-GCM (v2 envelope)
+ * with PII redaction, CSPRNG 96-bit IV, and complaintId bound as Additional Authenticated Data (AAD).
+ */
+export async function encryptChatMessageV2(plaintext, complaintId = '', options = {}) {
+  const redacted = redactPII(plaintext)
+  const hadPII = redacted !== (plaintext || '').trim()
+  const keyEpoch = Number(options?.keyEpoch || 1)
+  const epochSecret = options?.epochKeys?.[keyEpoch] || ''
+
+  const iv = getRandomBytes(12)
+  const aesKey = await deriveChatAesGcmKey(complaintId, keyEpoch, epochSecret)
+  const enc = new TextEncoder()
+  const additionalData = enc.encode(String(complaintId || 'default'))
+  const cipherBuffer = await globalThis.crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData },
+    aesKey,
+    enc.encode(redacted)
+  )
+
+  return {
+    ciphertext: bytesToBase64(new Uint8Array(cipherBuffer)),
+    iv: bytesToBase64(iv),
+    algorithm: 'AES-256-GCM',
+    encrypted: true,
+    piiRedacted: hadPII,
+    keyEpoch,
+    version: 2,
+  }
+}
+
+/**
+ * Decrypts a v2 AES-256-GCM envelope or falls back to v1 decryption for legacy messages.
+ */
+export async function decryptChatMessageV2(payload, complaintId = '', options = {}) {
+  if (!payload) return ''
+  if (typeof payload === 'string') return redactPII(payload)
+
+  if (payload.version === 2 && payload.ciphertext && payload.iv) {
+    try {
+      const iv = base64ToBytes(payload.iv)
+      const cipherBytes = base64ToBytes(payload.ciphertext)
+      const keyEpoch = Number(payload.keyEpoch || 1)
+      const epochSecret = options?.epochKeys?.[keyEpoch] || ''
+      const aesKey = await deriveChatAesGcmKey(complaintId, keyEpoch, epochSecret)
+      const additionalData = new TextEncoder().encode(String(complaintId || 'default'))
+
+      const decryptedBuffer = await globalThis.crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv, additionalData },
+        aesKey,
+        cipherBytes
+      )
+      return new TextDecoder().decode(decryptedBuffer)
+    } catch (err) {
+      console.warn('[ChatEncryption] AES-GCM v2 decryption/auth failed:', err)
+      return '[Encrypted Message]'
+    }
+  }
+
+  return decryptChatMessage(payload, complaintId, options)
 }
 
 /**

@@ -3,6 +3,10 @@ import {
   redactPII,
   encryptChatMessage,
   decryptChatMessage,
+  encryptChatMessageV2,
+  decryptChatMessageV2,
+  bytesToBase64,
+  base64ToBytes,
   rotateChatKeyEpoch,
   exportEncryptedKeyBundle,
   restoreEncryptedKeyBundle,
@@ -120,6 +124,41 @@ describe('chatEncryption & PII Redaction', () => {
       expect(restored).toEqual(ring)
 
       await expect(restoreEncryptedKeyBundle(bundle, 'wrong-passphrase')).rejects.toThrow()
+    })
+  })
+
+  describe('AES-256-GCM v2 Authenticated Encryption (#632)', () => {
+    it('round-trips plaintext with v2 AES-256-GCM envelope and redacts PII before encryption', async () => {
+      const complaintId = 'CMP-2026-GCM-1'
+      const envelope = await encryptChatMessageV2('Reach me at user@civic.gov or +91 9876543210', complaintId)
+      expect(envelope.version).toBe(2)
+      expect(envelope.algorithm).toBe('AES-256-GCM')
+      expect(envelope.encrypted).toBe(true)
+      expect(envelope.piiRedacted).toBe(true)
+
+      const decrypted = await decryptChatMessageV2(envelope, complaintId)
+      expect(decrypted).toContain('[REDACTED_EMAIL]')
+      expect(decrypted).toContain('[REDACTED_PHONE]')
+      expect(decrypted).not.toContain('9876543210')
+    })
+
+    it('rejects tampered ciphertext and cross-complaint AAD substitution', async () => {
+      const envelope = await encryptChatMessageV2('Confidential site update', 'CMP-A')
+      expect(await decryptChatMessageV2(envelope, 'CMP-B')).toBe('[Encrypted Message]')
+
+      const raw = base64ToBytes(envelope.ciphertext)
+      raw[0] ^= 0xff
+      const tampered = { ...envelope, ciphertext: bytesToBase64(raw) }
+      expect(await decryptChatMessageV2(tampered, 'CMP-A')).toBe('[Encrypted Message]')
+    })
+
+    it('keeps backward compatibility with legacy v1 envelopes and handles large payloads safely', async () => {
+      const legacy = encryptChatMessage('Legacy message', 'CMP-OLD')
+      expect(await decryptChatMessageV2(legacy, 'CMP-OLD')).toBe('Legacy message')
+
+      const largeText = 'A'.repeat(100_000)
+      const largeEnvelope = await encryptChatMessageV2(largeText, 'CMP-LARGE')
+      expect(await decryptChatMessageV2(largeEnvelope, 'CMP-LARGE')).toBe(largeText)
     })
   })
 })
