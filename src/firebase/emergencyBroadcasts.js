@@ -47,8 +47,18 @@ export const BROADCAST_SEVERITIES = Object.freeze([
 ])
 
 export const DEFAULT_BROADCAST_SEVERITY = 'warning'
+export const MAX_DEACTIVATION_BATCH_SIZE = 450
 
 const SEVERITY_VALUES = BROADCAST_SEVERITIES.map(({ value }) => value)
+
+function toMillis(value) {
+  if (!value) return null
+  if (typeof value.toMillis === 'function') return value.toMillis()
+  if (value instanceof Date) return value.getTime()
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  const parsed = new Date(value).getTime()
+  return Number.isNaN(parsed) ? null : parsed
+}
 
 function cleanText(value, maxLength) {
   if (typeof value !== 'string') return ''
@@ -98,17 +108,27 @@ export function normalizeEmergencyBroadcast(input) {
       if (c) targetCenter = c
     }
   } else if (targetType === 'radius') {
-    const c = parseCoordinates(input.targetCenter) || { lat: 28.6139, lng: 77.209 }
-    targetCenter = c
+    const parsedCenter = parseCoordinates(input.targetCenter)
+    if (!parsedCenter) {
+      if (input.targetCenter !== undefined && input.targetCenter !== null) {
+        return null
+      }
+      targetCenter = null
+    } else {
+      targetCenter = parsedCenter
+    }
     targetRadius = Math.max(100, Math.min(50000, Number(input.targetRadius) || 1000))
-  } else if (targetType === 'polygon' && Array.isArray(input.targetPolygon) && input.targetPolygon.length >= 3) {
+  } else if (targetType === 'polygon') {
+    if (!Array.isArray(input.targetPolygon) || input.targetPolygon.length < 3) {
+      return null
+    }
     targetPolygon = input.targetPolygon
     if (input.targetCenter) {
       const c = parseCoordinates(input.targetCenter)
       if (c) targetCenter = c
     } else {
-      const latSum = targetPolygon.reduce((sum, pt) => sum + (pt[0] || pt.lat || 0), 0)
-      const lngSum = targetPolygon.reduce((sum, pt) => sum + (pt[1] || pt.lng || 0), 0)
+      const latSum = targetPolygon.reduce((sum, pt) => sum + (pt[0] ?? pt.lat ?? 0), 0)
+      const lngSum = targetPolygon.reduce((sum, pt) => sum + (pt[1] ?? pt.lng ?? 0), 0)
       targetCenter = { lat: latSum / targetPolygon.length, lng: lngSum / targetPolygon.length }
     }
   }
@@ -122,6 +142,8 @@ export function normalizeEmergencyBroadcast(input) {
   const geohash = encodeGeohash(centerForHash.lat, centerForHash.lng, 7)
   const geohashes = getGeohashPrefixes(geohash, 4)
 
+  const expiresAt = input.expiresAt ?? null
+
   return {
     title,
     message,
@@ -132,6 +154,7 @@ export function normalizeEmergencyBroadcast(input) {
     ...(targetCenter ? { targetCenter } : {}),
     ...(targetRadius ? { targetRadius } : {}),
     ...(targetPolygon ? { targetPolygon } : {}),
+    ...(expiresAt ? { expiresAt } : {}),
     geohash,
     geohashes,
   }
@@ -157,15 +180,22 @@ export function getBroadcastCreatedAtMillis(broadcast) {
   return Number.isNaN(parsed) ? 0 : parsed
 }
 
-export function isEmergencyBroadcastActive(broadcast) {
-  return Boolean(
-    broadcast &&
-      broadcast.active !== false &&
-      typeof broadcast.title === 'string' &&
-      broadcast.title.trim() &&
-      typeof broadcast.message === 'string' &&
-      broadcast.message.trim()
-  )
+export function isEmergencyBroadcastActive(broadcast, nowMs = Date.now()) {
+  if (
+    !broadcast ||
+    broadcast.active === false ||
+    typeof broadcast.title !== 'string' ||
+    !broadcast.title.trim() ||
+    typeof broadcast.message !== 'string' ||
+    !broadcast.message.trim()
+  ) {
+    return false
+  }
+  const expiresMs = toMillis(broadcast.expiresAt)
+  if (expiresMs !== null && expiresMs <= nowMs) {
+    return false
+  }
+  return true
 }
 
 function mapBroadcastDocument(docSnapshot) {
@@ -179,16 +209,29 @@ function mapBroadcastDocument(docSnapshot) {
     ...normalized,
     createdAt: data.createdAt ?? null,
     createdBy: data.createdBy ?? null,
+    expiresAt: data.expiresAt ?? normalized.expiresAt ?? null,
   }
 }
 
+function matchesCitizenContext(broadcast, { coordinates = null, wardId = null } = {}) {
+  if (!broadcast || broadcast.targetType === 'citywide') return true
+  if (broadcast.targetType === 'ward') {
+    if (!wardId) return true
+    return String(broadcast.targetWard?.wardId || '').toLowerCase() === String(wardId).toLowerCase()
+  }
+  if ((broadcast.targetType === 'radius' || broadcast.targetType === 'polygon') && coordinates) {
+    return isPointInBroadcastGeofence(coordinates, broadcast)
+  }
+  return true
+}
+
 /**
- * Subscribes to the active citywide broadcasts and reports the newest one.
+ * Subscribes to active broadcasts and reports the newest matching, unexpired one.
  * The callback always receives a broadcast object or null, never a list.
  */
 export function listenToActiveEmergencyBroadcast(
   onChange,
-  { onError, firestore = db } = {}
+  { onError, firestore = db, coordinates = null, wardId = null, nowMs = null } = {}
 ) {
   if (typeof onChange !== 'function') return () => {}
 
@@ -200,10 +243,12 @@ export function listenToActiveEmergencyBroadcast(
   return onSnapshot(
     broadcastsQuery,
     (snapshot) => {
+      const currentNow = nowMs ?? Date.now()
       const broadcasts = snapshot.docs
         .map(mapBroadcastDocument)
         .filter(Boolean)
-        .filter(isEmergencyBroadcastActive)
+        .filter((b) => isEmergencyBroadcastActive(b, currentNow))
+        .filter((b) => matchesCitizenContext(b, { coordinates, wardId }))
         .sort(
           (a, b) =>
             getBroadcastCreatedAtMillis(b) - getBroadcastCreatedAtMillis(a)
@@ -218,8 +263,9 @@ export function listenToActiveEmergencyBroadcast(
 }
 
 /**
- * Publishes a new active broadcast. Any previously active broadcast is
- * deactivated in the same batch so citizens always see exactly one alert.
+ * Publishes a new active broadcast. Any previously active broadcasts are
+ * deactivated in bounded batches (<= MAX_DEACTIVATION_BATCH_SIZE) so >499 active
+ * records never exceed Firestore's 500-op batch limit.
  */
 export async function publishEmergencyBroadcast(
   input,
@@ -236,10 +282,31 @@ export async function publishEmergencyBroadcast(
     where('active', '==', true)
   )
   const activeSnapshot = await getDocs(activeQuery)
+  const activeDocs = activeSnapshot.docs || []
+
+  // Chunk overflow deactivations so the final batch always stays under 500 writes.
+  for (let i = 0; i + MAX_DEACTIVATION_BATCH_SIZE < activeDocs.length; i += MAX_DEACTIVATION_BATCH_SIZE) {
+    const chunk = activeDocs.slice(i, i + MAX_DEACTIVATION_BATCH_SIZE)
+    const overflowBatch = writeBatch(firestore)
+    chunk.forEach((activeDoc) => {
+      overflowBatch.update(activeDoc.ref, {
+        active: false,
+        deactivatedAt: serverTimestamp(),
+        ...(actorUid ? { deactivatedBy: actorUid } : {}),
+      })
+    })
+    await overflowBatch.commit()
+  }
+
+  const remainderStart =
+    activeDocs.length > MAX_DEACTIVATION_BATCH_SIZE
+      ? Math.floor((activeDocs.length - 1) / MAX_DEACTIVATION_BATCH_SIZE) * MAX_DEACTIVATION_BATCH_SIZE
+      : 0
+  const finalDeactivations = activeDocs.slice(remainderStart)
 
   const batch = writeBatch(firestore)
 
-  activeSnapshot.docs.forEach((activeDoc) => {
+  finalDeactivations.forEach((activeDoc) => {
     batch.update(activeDoc.ref, {
       active: false,
       deactivatedAt: serverTimestamp(),

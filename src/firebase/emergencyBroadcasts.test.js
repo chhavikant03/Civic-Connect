@@ -396,4 +396,66 @@ describe('emergency broadcasts', () => {
       expect(updateDoc).not.toHaveBeenCalled()
     })
   })
+
+  describe('expiry, strict geofence validation & citizen filtering (#636)', () => {
+    it('rejects invalid radius targetCenter and incomplete polygon definitions', () => {
+      expect(
+        normalizeEmergencyBroadcast({
+          title: 'Gas leak',
+          message: 'Evacuate perimeter',
+          targetType: 'radius',
+          targetCenter: { lat: 'bad', lng: 'coords' },
+        })
+      ).toBeNull()
+
+      expect(
+        normalizeEmergencyBroadcast({
+          title: 'Road closure',
+          message: 'Two points only',
+          targetType: 'polygon',
+          targetPolygon: [[28.6, 77.2], [28.61, 77.21]],
+        })
+      ).toBeNull()
+    })
+
+    it('treats expired broadcasts as inactive even when active flag is true', () => {
+      const nowMs = Date.UTC(2026, 11, 26, 12, 0, 0)
+      expect(
+        isEmergencyBroadcastActive(
+          { title: 'Expired', message: 'Old alert', active: true, expiresAt: nowMs - 1000 },
+          nowMs
+        )
+      ).toBe(false)
+      expect(
+        isEmergencyBroadcastActive(
+          { title: 'Live', message: 'Fresh alert', active: true, expiresAt: nowMs + 60_000 },
+          nowMs
+        )
+      ).toBe(true)
+    })
+
+    it('filters ward-targeted broadcasts against citizen wardId in listenToActiveEmergencyBroadcast', () => {
+      const onChange = vi.fn()
+      listenToActiveEmergencyBroadcast(onChange, { wardId: 'WARD-02' })
+      rt.onNext({
+        docs: [
+          snapshotDoc('b1', {
+            title: 'Ward 01 Alert',
+            message: 'Only Ward 01',
+            targetType: 'ward',
+            targetWard: { wardId: 'WARD-01', wardName: 'Ward 1' },
+            createdAt: 2000,
+          }),
+          snapshotDoc('b2', {
+            title: 'Ward 02 Alert',
+            message: 'Relevant to Ward 02',
+            targetType: 'ward',
+            targetWard: { wardId: 'WARD-02', wardName: 'Ward 2' },
+            createdAt: 1000,
+          }),
+        ],
+      })
+      expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ id: 'b2' }))
+    })
+  })
 })
