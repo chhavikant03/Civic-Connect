@@ -6,6 +6,11 @@
 import { onDocumentWritten } from 'firebase-functions/v2/firestore'
 import { getApps, initializeApp } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
+import {
+  GEMINI_API_ENDPOINT,
+  fetchMediaAsInlineData,
+  isAllowedMediaUrl,
+} from './mediaFetch.js'
 
 /**
  * Transcribes and translates an uploaded voice memo using Gemini 1.5 Flash Audio API,
@@ -15,7 +20,8 @@ export async function transcribeAndTranslateVoiceNote(
   { audioUrl, mimeType = 'audio/webm', speechLanguage = 'en-US', existingTranscript = '' },
   options = {}
 ) {
-  const apiKey = options.geminiApiKey || process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY
+  // Backend functions must only read server-scoped GEMINI_API_KEY (never VITE_GEMINI_API_KEY).
+  const apiKey = options.geminiApiKey || process.env.GEMINI_API_KEY
   const fetchFn = options.fetchFn || (typeof fetch === 'function' ? fetch : null)
 
   if (apiKey && fetchFn && audioUrl) {
@@ -38,22 +44,32 @@ Return strict JSON with:
             data: options.inlineAudioBase64,
           },
         })
-      } else {
-        parts.push({
-          text: `Audio URL: ${audioUrl}\nClient Transcript Hint: ${existingTranscript || 'N/A'}`,
+      } else if (isAllowedMediaUrl(audioUrl, options.allowedHosts)) {
+        const inlineData = await fetchMediaAsInlineData(audioUrl, {
+          expectedMimePrefix: 'audio/',
+          fallbackMimeType: mimeType,
+          maxBytes: options.maxMediaBytes,
+          allowedHosts: options.allowedHosts,
+          fetchFn: options.mediaFetchFn || fetchFn,
         })
+        parts.push({ inlineData })
+      } else {
+        throw new Error(`Blocked untrusted audio URL host: ${audioUrl}`)
       }
 
-      const response = await fetchFn(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts }],
-          }),
-        }
-      )
+      const response = await fetchFn(GEMINI_API_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          contents: [{ parts }],
+          generationConfig: {
+            responseMimeType: 'application/json',
+          },
+        }),
+      })
 
       if (response.ok) {
         const data = await response.json()
