@@ -1171,6 +1171,46 @@ describe('Firestore Security Rules (Issue #20 Hardening)', () => {
         deleteDoc(doc(admin(), 'issues', 'issue-pending-alice', 'events', 'event-admin'))
       )
     })
+    it('enforces adminAudit ownership, authorization, and immutability', async () => {
+      const issueId = 'issue-pending-alice'
+      const auditId = 'audit-security-1'
+      const auditRef = doc(admin(), 'issues', issueId, 'adminAudit', auditId)
+
+      await assertFails(
+        setDoc(doc(alice(), 'issues', issueId, 'adminAudit', 'citizen-forged'), {
+          actorId: 'citizen-alice',
+          actorRole: 'admin',
+          complaintId: issueId,
+          action: 'STATUS_CHANGED',
+        })
+      )
+
+      await assertFails(
+        setDoc(doc(admin(), 'issues', issueId, 'adminAudit', 'actor-forged'), {
+          actorId: 'admin-dan',
+          actorRole: 'admin',
+          complaintId: issueId,
+          action: 'STATUS_CHANGED',
+        })
+      )
+
+      await assertSucceeds(
+        setDoc(auditRef, {
+          actorId: 'admin-carol',
+          actorRole: 'admin',
+          complaintId: issueId,
+          action: 'STATUS_CHANGED',
+        })
+      )
+
+      await assertSucceeds(getDoc(auditRef))
+      await assertFails(
+        getDoc(doc(alice(), 'issues', issueId, 'adminAudit', auditId))
+      )
+
+      await assertFails(updateDoc(auditRef, { action: 'ALTERED' }))
+      await assertFails(deleteDoc(auditRef))
+    })
   })
 
   // -------------------------------------------------------------------------
