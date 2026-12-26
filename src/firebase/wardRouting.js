@@ -3,6 +3,12 @@ import { db } from './services'
 import { findWardForCoordinates } from '@/utils/geo'
 import { getWardById, WARD_BOUNDARIES_GEOJSON } from '@/utils/wardBoundaries'
 import { buildComplaintEvent } from './complaintEvents'
+import { normalizeDepartmentName, resolveDepartmentForCategory } from '@/utils/departmentTaxonomy'
+
+/**
+ * Re-export canonical department normalizer for callers of wardRouting.
+ */
+export { normalizeDepartmentName, resolveDepartmentForCategory }
 
 /**
  * Standard municipal category-to-department routing matrix.

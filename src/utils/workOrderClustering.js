@@ -1,4 +1,7 @@
 import { haversineDistance, parseCoordinates } from './geo'
+import { normalizeDepartmentName, resolveDepartmentForCategory } from './departmentTaxonomy'
+
+export { normalizeDepartmentName, resolveDepartmentForCategory }
 
 const HIGH_PRIORITY_SET = new Set(['urgent', 'high', 'critical'])
 const PENDING_STATUS_SET = new Set(['pending', 'reopened'])
