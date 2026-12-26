@@ -55,3 +55,8 @@ export {
   transcribeAndTranslateVoiceNote,
 } from './voiceTranscription.js'
 
+export {
+  scheduledPreventiveMaintenance,
+  runPreventiveMaintenanceSweep,
+} from './preventiveMaintenanceScheduler.js'
+
