@@ -42,6 +42,7 @@ const ProfilePage = lazy(() => import('@/pages/citizen/ProfilePage').then((m) =>
 const ComplaintDetailsPage = lazy(() => import('@/pages/citizen/ComplaintDetailsPage').then((m) => ({ default: m.ComplaintDetailsPage })))
 const HelpPage = lazy(() => import('@/pages/citizen/HelpPage').then((m) => ({ default: m.HelpPage })))
 const AccessibilityHubPage = lazy(() => import('@/pages/citizen/AccessibilityHubPage').then((m) => ({ default: m.AccessibilityHubPage })))
+const TownhallsPage = lazy(() => import('@/pages/citizen/TownhallsPage').then((m) => ({ default: m.TownhallsPage })))
 
 const AdminDashboardPage = lazy(() => import('@/pages/admin/AdminDashboardPage').then((m) => ({ default: m.AdminDashboardPage })))
 const AdminReportsPage = lazy(() => import('@/pages/admin/AdminReportsPage').then((m) => ({ default: m.AdminReportsPage })))
@@ -49,6 +50,7 @@ const DepartmentAnalyticsPage = lazy(() => import('@/pages/admin/DepartmentAnaly
 const AdminComplaintDetailsPage = lazy(() => import('@/pages/admin/AdminComplaintDetailsPage').then((m) => ({ default: m.AdminComplaintDetailsPage })))
 const AdminNotificationsPage = lazy(() => import('@/pages/admin/AdminNotificationsPage').then((m) => ({ default: m.AdminNotificationsPage })))
 const AdminBroadcastPage = lazy(() => import('@/pages/admin/AdminBroadcastPage').then((m) => ({ default: m.AdminBroadcastPage })))
+const AdminTownhallsPage = lazy(() => import('@/pages/admin/AdminTownhallsPage').then((m) => ({ default: m.AdminTownhallsPage })))
 const AdminSettingsPage = lazy(() => import('@/pages/admin/AdminSettingsPage').then((m) => ({ default: m.AdminSettingsPage })))
 const AdminUtilityIntelligencePage = lazy(() => import('@/pages/admin/AdminUtilityIntelligencePage').then((m) => ({ default: m.AdminUtilityIntelligencePage })))
 const AdminAccessibilityAnalyticsPage = lazy(() => import('@/pages/admin/AdminAccessibilityAnalyticsPage').then((m) => ({ default: m.AdminAccessibilityAnalyticsPage })))
@@ -102,6 +104,7 @@ export function AppRoutes() {
           <Route path="/complaints/:id" element={<ComplaintDetailsPage />} />
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/accessibility" element={<AccessibilityHubPage />} />
+          <Route path="/townhalls" element={<TownhallsPage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/help" element={<HelpPage />} />
         </Route>
@@ -126,6 +129,7 @@ export function AppRoutes() {
           <Route path="/admin/infrastructure-intelligence" element={<InfrastructureIntelligencePage />} />
           <Route path="/admin/notifications" element={<AdminNotificationsPage />} />
           <Route path="/admin/broadcasts" element={<AdminBroadcastPage />} />
+          <Route path="/admin/townhalls" element={<AdminTownhallsPage />} />
           <Route path="/admin/settings" element={<AdminSettingsPage />} />
         </Route>
 
