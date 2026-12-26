@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  APP_CHECK_ERROR_CODES,
+  AppCheckVerificationError,
   createAppCheck,
+  getAppCheckStatus,
   getAppCheckToken,
   TEST_APPCHECK_TOKEN,
 } from './appCheck'
@@ -89,5 +92,44 @@ describe('Firebase App Check', () => {
       PROD: true,
       VITE_APPCHECK_USE_CUSTOM_PROVIDER: 'true',
     }, createSdk())).toThrow(/never be enabled in production/i)
+  })
+
+  it('reports upfront App Check readiness via getAppCheckStatus (#639)', () => {
+    expect(getAppCheckStatus(null, { PROD: true })).toMatchObject({
+      ready: false,
+      mode: 'unconfigured',
+      code: APP_CHECK_ERROR_CODES.UNCONFIGURED,
+    })
+    expect(getAppCheckStatus(null, { PROD: true, VITE_USE_EMULATORS: 'true' })).toMatchObject({
+      ready: false,
+      code: APP_CHECK_ERROR_CODES.EMULATOR_IN_PROD,
+    })
+    expect(getAppCheckStatus({ name: 'ac' }, { PROD: true })).toMatchObject({
+      ready: true,
+      mode: 'active',
+    })
+  })
+
+  it('recovers from a transient token failure using a single forceRefresh retry (#639)', async () => {
+    const sdk = createSdk()
+    sdk.getToken
+      .mockRejectedValueOnce(new Error('app-check/throttled'))
+      .mockResolvedValueOnce({ token: 'fresh-token', expireTimeMillis: Date.now() + 60_000 })
+
+    const appCheck = { name: 'app-check' }
+    await expect(getAppCheckToken(appCheck, { PROD: true }, sdk)).resolves.toBe('fresh-token')
+    expect(sdk.getToken).toHaveBeenCalledTimes(2)
+    expect(sdk.getToken).toHaveBeenNthCalledWith(2, appCheck, true)
+  })
+
+  it('throws structured AppCheckVerificationError codes on exhaustion (#639)', async () => {
+    const sdk = createSdk()
+    sdk.getToken.mockRejectedValue(new Error('persistent failure'))
+
+    await expect(getAppCheckToken({ name: 'ac' }, { PROD: true }, sdk)).rejects.toMatchObject({
+      name: 'AppCheckVerificationError',
+      code: APP_CHECK_ERROR_CODES.TOKEN_FAILED,
+    })
+    await expect(getAppCheckToken(null, { PROD: true }, sdk)).rejects.toBeInstanceOf(AppCheckVerificationError)
   })
 })

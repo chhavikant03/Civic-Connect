@@ -7,6 +7,53 @@ import {
 
 export const TEST_APPCHECK_TOKEN = 'civic-connect-test-app-check-token'
 
+export const APP_CHECK_ERROR_CODES = Object.freeze({
+  EMULATOR_IN_PROD: 'APP_CHECK_EMULATOR_IN_PROD',
+  UNCONFIGURED: 'APP_CHECK_UNCONFIGURED',
+  TOKEN_FAILED: 'APP_CHECK_TOKEN_FAILED',
+})
+
+export class AppCheckVerificationError extends Error {
+  constructor(message, code, cause = undefined) {
+    super(message)
+    this.name = 'AppCheckVerificationError'
+    this.code = code
+    if (cause !== undefined) this.cause = cause
+  }
+}
+
+/**
+ * Inspects App Check readiness upfront so forms can warn users before multi-step input.
+ */
+export function getAppCheckStatus(appCheck, env = {}) {
+  if (env.VITE_USE_EMULATORS === 'true') {
+    if (env.PROD) {
+      return {
+        ready: false,
+        mode: 'misconfigured',
+        code: APP_CHECK_ERROR_CODES.EMULATOR_IN_PROD,
+        message: 'Firebase emulator mode cannot be used in a production build.',
+      }
+    }
+    return { ready: true, mode: 'emulator', code: null, message: null }
+  }
+
+  if (appCheck) {
+    return { ready: true, mode: 'active', code: null, message: null }
+  }
+
+  if (env.PROD) {
+    return {
+      ready: false,
+      mode: 'unconfigured',
+      code: APP_CHECK_ERROR_CODES.UNCONFIGURED,
+      message: 'Report security verification is not configured. Please try again later.',
+    }
+  }
+
+  return { ready: true, mode: 'disabled-dev', code: null, message: null }
+}
+
 const defaultSdk = {
   CustomProvider,
   getToken,
@@ -64,30 +111,45 @@ export function createAppCheck(app, env, sdk = defaultSdk) {
  * Acquire a token before a report uploads evidence or writes Firestore data.
  * Firebase SDK requests attach the cached token automatically after setup.
  */
-export async function getAppCheckToken(appCheck, env, sdk = defaultSdk) {
+export async function getAppCheckToken(appCheck, env, sdk = defaultSdk, { retryDelayMs = 0 } = {}) {
   if (env.VITE_USE_EMULATORS === 'true') {
     if (env.PROD) {
-      throw new Error('Firebase emulator mode cannot be used in a production build.')
+      throw new AppCheckVerificationError(
+        'Firebase emulator mode cannot be used in a production build.',
+        APP_CHECK_ERROR_CODES.EMULATOR_IN_PROD
+      )
     }
     return null
   }
 
   if (!appCheck) {
     if (env.PROD) {
-      throw new Error('Report security verification is not configured. Please try again later.')
+      throw new AppCheckVerificationError(
+        'Report security verification is not configured. Please try again later.',
+        APP_CHECK_ERROR_CODES.UNCONFIGURED
+      )
     }
     return null
   }
 
-  try {
-    const result = await sdk.getToken(appCheck)
-    if (!result?.token) throw new Error('App Check returned an empty token.')
-    return result.token
-  } catch (error) {
-    const verificationError = new Error(
-      'Security verification failed. Please retry your report submission.'
-    )
-    verificationError.cause = error
-    throw verificationError
+  let lastError = null
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const result =
+        attempt === 0 ? await sdk.getToken(appCheck) : await sdk.getToken(appCheck, true)
+      if (!result?.token) throw new Error('App Check returned an empty token.')
+      return result.token
+    } catch (error) {
+      lastError = error
+      if (attempt === 0 && retryDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, retryDelayMs))
+      }
+    }
   }
+
+  throw new AppCheckVerificationError(
+    'Security verification failed. Please retry your report submission.',
+    APP_CHECK_ERROR_CODES.TOKEN_FAILED,
+    lastError
+  )
 }
