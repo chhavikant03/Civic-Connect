@@ -15,6 +15,7 @@ vi.mock('firebase/firestore', () => ({
 
 import {
   DASHBOARD_WINDOW_SIZE,
+  clearDashboardAggregatesCache,
   fetchDashboardAggregates,
   startDashboardAggregates,
 } from './dashboardStats'
@@ -23,6 +24,7 @@ const key = (q) => (q.constraints || []).map((c) => `${c.field}${c.op}${JSON.str
 
 describe('fetchDashboardAggregates', () => {
   beforeEach(() => {
+    clearDashboardAggregatesCache()
     fs.ratings = { ratedCount: 0, avgRating: null }
   })
 
@@ -67,7 +69,10 @@ describe('fetchDashboardAggregates', () => {
 })
 
 describe('startDashboardAggregates', () => {
-  beforeEach(() => vi.useFakeTimers())
+  beforeEach(() => {
+    clearDashboardAggregatesCache()
+    vi.useFakeTimers()
+  })
   afterEach(() => vi.useRealTimers())
 
   it('loads immediately, refreshes on an interval, and stops cleanly', async () => {
@@ -130,5 +135,57 @@ describe('startDashboardAggregates', () => {
     resolve({ total: 9 })
     await vi.advanceTimersByTimeAsync(0)
     expect(onData).not.toHaveBeenCalled()
+  })
+
+  it('reuses fresh SWR cache across remounts without duplicate immediate fetches (#638)', async () => {
+    clearDashboardAggregatesCache()
+    const fetcher = vi.fn(async () => ({ total: 42 }))
+    const onData1 = vi.fn()
+    const job1 = startDashboardAggregates({ onData: onData1, onError: vi.fn() }, { fetcher, intervalMs: 60_000, cacheTtlMs: 20_000 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(onData1).toHaveBeenCalledWith({ total: 42 })
+    job1.stop()
+
+    const onData2 = vi.fn()
+    const job2 = startDashboardAggregates({ onData: onData2, onError: vi.fn() }, { fetcher, intervalMs: 60_000, cacheTtlMs: 20_000 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(onData2).toHaveBeenCalledWith({ total: 42 })
+    job2.stop()
+    clearDashboardAggregatesCache()
+  })
+
+  it('skips polling while tab is hidden and applies exponential backoff on errors (#638)', async () => {
+    clearDashboardAggregatesCache()
+    let hidden = true
+    const listeners = new Map()
+    const docRef = {
+      get visibilityState() { return hidden ? 'hidden' : 'visible' },
+      addEventListener: (ev, fn) => listeners.set(ev, fn),
+      removeEventListener: (ev) => listeners.delete(ev),
+    }
+
+    const fetcher = vi.fn().mockRejectedValue(new Error('unavailable'))
+    const onError = vi.fn()
+    const job = startDashboardAggregates(
+      { onData: vi.fn(), onError },
+      { fetcher, intervalMs: 1000, maxBackoffMs: 8000, cacheTtlMs: 0, docRef }
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(onError).toHaveBeenCalledTimes(1)
+
+    // Hidden tab does not poll at 2000ms
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+
+    // Becoming visible triggers immediate refresh and backs off after second failure
+    hidden = false
+    listeners.get('visibilitychange')()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    job.stop()
+    expect(listeners.size).toBe(0)
   })
 })
