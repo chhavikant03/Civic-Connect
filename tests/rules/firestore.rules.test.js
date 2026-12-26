@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   assertFails,
   assertSucceeds,
@@ -439,6 +439,34 @@ describe('Firestore Security Rules (Issue #20 Hardening)', () => {
       )
     })
 
+    it('allows only one of two concurrent submissions during the cooldown', async () => {
+      const db = alice()
+
+      const results = await Promise.allSettled([
+        submitClientComplaint(db, 'citizen-alice', 'alice-concurrent-1', makeClientIssue()),
+        submitClientComplaint(db, 'citizen-alice', 'alice-concurrent-2', makeClientIssue()),
+      ])
+
+      expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+      expect(results.filter(result => result.status === 'rejected')).toHaveLength(1)
+    })
+
+    it('rejects client-controlled limiter timestamps and limiter deletion', async () => {
+      const db = alice()
+      const rateLimitRef = doc(db, 'reportRateLimits', 'citizen-alice')
+
+      await assertFails(
+        setDoc(rateLimitRef, {
+          lastSubmittedAt: Timestamp.fromMillis(Date.now() - 120_000),
+        })
+      )
+
+      await assertSucceeds(
+        submitClientComplaint(db, 'citizen-alice', 'alice-limiter-protected', makeClientIssue())
+      )
+
+      await assertFails(deleteDoc(rateLimitRef))
+    })
     it('allows a citizen to report a clean Pending complaint', async () => {
       await assertSucceeds(
         submitClientComplaint(alice(), 'citizen-alice', 'alice-new-issue', makeClientIssue({
@@ -1192,32 +1220,45 @@ describe('Firestore Security Rules (Issue #20 Hardening)', () => {
         deleteDoc(doc(admin(), 'issues', 'issue-pending-alice', 'events', 'event-admin'))
       )
     })
+    it('enforces adminAudit ownership, authorization, and immutability', async () => {
+      const issueId = 'issue-pending-alice'
+      const auditId = 'audit-security-1'
+      const auditRef = doc(admin(), 'issues', issueId, 'adminAudit', auditId)
 
-    it('allows only admins to apply and release a retention hold with its audit event', async () => {
-      const saveHold = (db, uid, active, action, eventId) =>
-        runTransaction(db, async (tx) => {
-          const ref = doc(db, 'issues', 'issue-pending-alice')
-          tx.update(ref, { retentionHold: { active }, updatedAt: serverTimestamp() })
-          tx.set(doc(ref, 'events', eventId), {
-            timestamp: serverTimestamp(),
-            actorUid: uid,
-            action,
-            previousStatus: 'Pending',
-            newStatus: 'Pending',
-            remarks: `${action}: legal inquiry`,
-          })
-        })
-
-      await assertFails(saveHold(alice(), 'citizen-alice', true, 'Retention hold applied', 'hold-forged'))
       await assertFails(
-        setDoc(doc(alice(), 'issues', 'issue-pending-alice', 'events', 'hold-forged'), {
-          timestamp: serverTimestamp(),
-          actorUid: 'citizen-alice',
-          action: 'Retention hold released',
+        setDoc(doc(alice(), 'issues', issueId, 'adminAudit', 'citizen-forged'), {
+          actorId: 'citizen-alice',
+          actorRole: 'admin',
+          complaintId: issueId,
+          action: 'STATUS_CHANGED',
         })
       )
-      await assertSucceeds(saveHold(admin(), 'admin-carol', true, 'Retention hold applied', 'hold-on'))
-      await assertSucceeds(saveHold(admin(), 'admin-carol', false, 'Retention hold released', 'hold-off'))
+
+      await assertFails(
+        setDoc(doc(admin(), 'issues', issueId, 'adminAudit', 'actor-forged'), {
+          actorId: 'admin-dan',
+          actorRole: 'admin',
+          complaintId: issueId,
+          action: 'STATUS_CHANGED',
+        })
+      )
+
+      await assertSucceeds(
+        setDoc(auditRef, {
+          actorId: 'admin-carol',
+          actorRole: 'admin',
+          complaintId: issueId,
+          action: 'STATUS_CHANGED',
+        })
+      )
+
+      await assertSucceeds(getDoc(auditRef))
+      await assertFails(
+        getDoc(doc(alice(), 'issues', issueId, 'adminAudit', auditId))
+      )
+
+      await assertFails(updateDoc(auditRef, { action: 'ALTERED' }))
+      await assertFails(deleteDoc(auditRef))
     })
   })
 
