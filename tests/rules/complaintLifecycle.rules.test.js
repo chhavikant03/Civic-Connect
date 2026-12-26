@@ -87,6 +87,7 @@ async function seed(issue) {
     })
     await setDoc(doc(db, 'officers', OFFICER.uid), {
       name: 'Officer One',
+      department: 'Electricity',
       active: true,
       activeComplaints: 1,
       activeCount: 1,

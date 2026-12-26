@@ -744,7 +744,6 @@ service cloud.firestore {
                   getAfter(issuePath).data.get('auditEventCount', 0) == data.sequence &&
                   getAfter(issuePath).data.get('auditChainHeadHash', '') == data.eventHash);
         }
-        }
 
         function isComplaintAuthor() {
           let issuePath = /databases/$(database)/documents/issues/$(issueId);
