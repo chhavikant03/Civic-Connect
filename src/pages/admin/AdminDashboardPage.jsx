@@ -60,6 +60,12 @@ const WardHealthScorecard = lazy(() =>
   }))
 )
 
+const VendorScorecardPanel = lazy(() =>
+  import('@/components/admin/VendorScorecardPanel').then((m) => ({
+    default: m.VendorScorecardPanel,
+  }))
+)
+
 const WorkOrderDispatchPanel = lazy(() =>
   import('@/components/admin/WorkOrderDispatchPanel').then((m) => ({
     default: m.WorkOrderDispatchPanel,
@@ -423,9 +429,31 @@ export function AdminDashboardPage() {
         >
           Smart Dispatch &amp; Work Orders
         </button>
+
+        <button
+          onClick={() => setActiveTab('vendors')}
+          data-testid="tab-vendors"
+          className={`py-2 px-4 text-sm font-semibold border-b-2 transition-colors ${
+            activeTab === 'vendors'
+              ? 'border-primary-600 text-primary-600 dark:text-primary-400'
+              : 'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400'
+          }`}
+        >
+          Vendor Scorecard
+        </button>
       </div>
 
-      {activeTab === 'work-orders' ? (
+      {activeTab === 'vendors' ? (
+        <Suspense
+          fallback={
+            <div className="h-96 rounded-xl border border-gray-200 dark:border-gray-800 flex items-center justify-center text-gray-500">
+              Loading Vendor Accountability Scorecard...
+            </div>
+          }
+        >
+          <VendorScorecardPanel />
+        </Suspense>
+      ) : activeTab === 'work-orders' ? (
         <Suspense
           fallback={
             <div className="h-96 rounded-xl border border-gray-200 dark:border-gray-800 flex items-center justify-center text-gray-500">

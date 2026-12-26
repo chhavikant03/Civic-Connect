@@ -55,3 +55,8 @@ export {
   transcribeAndTranslateVoiceNote,
 } from './voiceTranscription.js'
 
+export {
+  onContractorIssueMetricsUpdated,
+  handleContractorIssueTransition,
+} from './contractorMetricsTrigger.js'
+
