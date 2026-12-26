@@ -363,12 +363,6 @@ for (const action of actions) {
         action.label === 'progression' ? action.to : 'Needs follow-up',
       ),
     })]
-    if (action.label === 'reopening') {
-      expectedNotices.push(expect.objectContaining({
-        recipientRole: 'department_lead', type: 'sla_escalation',
-        issueId: ui.original.complaintId, priority: 'urgent',
-      }))
-    }
     expect(notices()).toEqual(expectedNotices)
     expect(toast.success).toHaveBeenCalledOnce()
     if (action.reason) expect(dialog(ui.instance.render(), action)).toBeUndefined()

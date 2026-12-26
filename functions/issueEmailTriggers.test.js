@@ -9,7 +9,9 @@ vi.mock('firebase-admin/auth', () => ({ getAuth: vi.fn() }))
 vi.mock('firebase-functions/v2/firestore', () => ({
   onDocumentCreated: (_path, callback) => callback,
   onDocumentUpdated: (_path, callback) => callback,
+  onDocumentWritten: (_path, callback) => callback,
 }))
+vi.mock('firebase-admin/firestore', () => ({ getFirestore: vi.fn() }))
 vi.mock('./transporter.js', () => ({ sendEmail: vi.fn() }))
 
 const defaultApp = { name: '[DEFAULT]' }
@@ -53,7 +55,7 @@ it('sends a receipt for the real complaint schema and distinguishes the ticket f
 it('sends a resolution notice through the registered update entry point', async () => {
   getApps.mockReturnValue([{ name: 'other-app' }])
   const result = await onIssueUpdated(update({ ...issue, status: 'In Progress' }, { ...issue, status: 'Resolved' }))
-  expect(initializeApp).toHaveBeenCalledOnce()
+  expect(initializeApp).toHaveBeenCalled()
   expect(getAuth).toHaveBeenCalledWith(defaultApp)
   expect(getUser).toHaveBeenCalledExactlyOnceWith(issue.reportedBy)
   expect(result).toMatchObject({ success: true, trackingId: issue.complaintId })

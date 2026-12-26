@@ -3,7 +3,6 @@ import { db } from './services'
 import { addNotificationToBatch } from './notifications'
 import { buildComplaintEvent, stageChainedComplaintEvent } from './complaintEvents'
 import { evaluateCandidateOfficer, DEFAULT_MAX_CAPACITY } from './officerDispatch'
-import { stageGlobalStatsTransition } from './globalStats'
 import {
   DEFAULT_SLA_POLICY,
   DEFAULT_SLA_POLICY_VERSION,
@@ -15,44 +14,14 @@ import {
 const ACTIVE_STATUSES = Object.freeze(['Pending', 'In Progress', 'Reopened'])
 const TERMINAL_STATUSES = Object.freeze(['Resolved', 'Rejected', 'Merged - Duplicate'])
 
-function stageConsolidatedResolutionNotifications(transaction, firestoreDb, complaintId, complaint, actorUid) {
-  const subscriberUids = new Set([
-    ...(Array.isArray(complaint?.upvoterUids) ? complaint.upvoterUids : []),
-    ...(Array.isArray(complaint?.upvotedBy) ? complaint.upvotedBy : []),
-    ...(Array.isArray(complaint?.endorsedBy) ? complaint.endorsedBy : []),
-    ...(Array.isArray(complaint?.mergedReporters) ? complaint.mergedReporters : []),
-  ].filter((uid) => typeof uid === 'string' && uid.trim()))
-
-  if (complaint?.reportedBy) {
-    subscriberUids.delete(complaint.reportedBy)
-  }
-
-  const issueDisplayId = complaint?.complaintId || complaintId
-  for (const uid of subscriberUids) {
-    addNotificationToBatch(
-      transaction,
-      {
-        recipientUid: uid,
-        recipientRole: 'citizen',
-        senderUid: actorUid || 'system',
-        issueId: issueDisplayId,
-        type: 'consolidated_resolution_broadcast',
-        title: `Supported Issue Resolved (${issueDisplayId})`,
-        message: `"${complaint?.title || 'Civic Complaint'}" has been resolved with verification proof.`,
-      },
-      firestoreDb
-    )
-  }
-}
-
 /**
  * Commits a complaint status transition inside a Firestore transaction.
  *
  * Workload Counter Consistency:
  * - If transitioning from ACTIVE to TERMINAL: Atomically decrements the assigned officer's
  *   `activeComplaints` (and legacy `activeCount` alias) by 1 (clamped to >= 0).
- * - If transitioning from TERMINAL to ACTIVE (e.g. Reopening): Atomically increments the assigned officer's
- *   `activeComplaints` by 1 (if within maxCapacity).
+ * - Reopening is done by citizens, who cannot write officers, so the `onIssueStatusEffects` Cloud Function
+ *   restores the workload. It also keeps the public counters and sends the notices citizens may not send.
  * - Reads all documents (issue, officer) before any writes to ensure Firestore transaction compliance.
  * - If no officer is assigned or officer document does not exist, complaint status transitions normally.
  */
@@ -76,9 +45,6 @@ export function commitComplaintTransition(
     const nextStatus = changes.status || expectedStatus
     const wasActive = ACTIVE_STATUSES.includes(complaint.status)
     const isNowTerminal = TERMINAL_STATUSES.includes(nextStatus)
-    const wasTerminal = TERMINAL_STATUSES.includes(complaint.status)
-    const isNowActive = ACTIVE_STATUSES.includes(nextStatus)
-    const isReopenedAfterResolution = complaint.status === 'Resolved' && nextStatus === 'Reopened'
 
     const assignedOfficerId = complaint.assignedOfficerId || complaint.assignedWorker?.officerId
 
@@ -86,10 +52,10 @@ export function commitComplaintTransition(
     let officerData = null
 
     // Determine if workload update is required
-    const needsDecrement = wasActive && isNowTerminal && assignedOfficerId
-    const needsIncrement = wasTerminal && isNowActive && assignedOfficerId
+    const needsDecrement =
+      wasActive && isNowTerminal && assignedOfficerId && !complaint.workloadReleased
 
-    if (needsDecrement || needsIncrement) {
+    if (needsDecrement) {
       officerRef = doc(db, 'officers', assignedOfficerId)
       const officerSnap = await transaction.get(officerRef)
       if (officerSnap.exists()) {
@@ -118,63 +84,16 @@ export function commitComplaintTransition(
       }
     }
 
-    transaction.update(ref, { ...changes, ...chainUpdates })
-    stageGlobalStatsTransition(
-      transaction,
-      {
-        prevStatus: complaint.status,
-        nextStatus,
-        category: complaint.category,
-        prevDepartment: complaint.department,
-        nextDepartment: changes.department || complaint.department,
-      },
-      db
-    )
+    transaction.update(ref, {
+      ...changes,
+      ...chainUpdates,
+      ...(needsDecrement ? { workloadReleased: true } : {}),
+    })
 
     // Update officer workload atomically if applicable
-    if (officerRef && officerData) {
-      const currentActive = officerData.activeComplaints ?? officerData.activeCount ?? 0
-      if (needsDecrement) {
-        const newActive = Math.max(0, currentActive - 1)
-        transaction.update(officerRef, {
-          activeComplaints: newActive,
-          activeCount: newActive,
-        })
-      } else if (needsIncrement) {
-        const newActive = currentActive + 1
-        transaction.update(officerRef, {
-          activeComplaints: newActive,
-          activeCount: newActive,
-        })
-      }
-    }
+    decrementOfficerWorkloadIfNeeded(transaction, officerRef, officerData)
 
     if (notification) addNotificationToBatch(transaction, notification)
-    if (isReopenedAfterResolution) {
-      const displayId = complaint.complaintId || id
-      addNotificationToBatch(
-        transaction,
-        {
-          recipientRole: 'department_lead',
-          senderUid: changes.reopenedBy || 'system',
-          issueId: displayId,
-          type: 'sla_escalation',
-          priority: 'urgent',
-          title: `Escalated Reopened Ticket (${displayId})`,
-          message: `Resolved ticket "${complaint.title || displayId}" (${complaint.department || complaint.category || 'General'}) was reopened and auto-escalated to senior department leads.`,
-        },
-        db
-      )
-    }
-    if (nextStatus === 'Resolved' && complaint.status !== 'Resolved') {
-      stageConsolidatedResolutionNotifications(
-        transaction,
-        db,
-        id,
-        complaint,
-        changes.resolvedBy || changes.acceptedBy || complaint.assignedOfficerId
-      )
-    }
   })
 }
 
@@ -187,7 +106,7 @@ export function commitComplaintTransition(
  * - Officer existence, active availability, and capacity limit
  * - Atomic decrement/increment of previous officer workload upon reassignment
  * - Atomic update of complaint assignment, status to 'In Progress', dispatch metadata
- * - Appending immutable audit event of type 'OFFICER_DISPATCHED' (with fallback action 'Field worker designated')
+ * - Appending immutable audit event with action 'Field worker designated'
  *
  * @param {string} complaintId - Document ID in `issues`
  * @param {string} officerId - Document ID in `officers`
@@ -262,7 +181,7 @@ export async function dispatchComplaintToOfficer(
     let previousOfficerData = null
     const prevOfficerId = complaint.assignedOfficerId || previousWorker.officerId
 
-    if (prevOfficerId && prevOfficerId !== officerId) {
+    if (prevOfficerId && prevOfficerId !== officerId && !complaint.workloadReleased) {
       previousOfficerRef = doc(firestoreDb, 'officers', prevOfficerId)
       const prevSnap = await transaction.get(previousOfficerRef)
       if (prevSnap.exists()) {
@@ -305,13 +224,6 @@ export async function dispatchComplaintToOfficer(
         previousStatus: complaint.status,
         newStatus: 'In Progress',
         remarks,
-      },
-      {
-        eventType: 'OFFICER_DISPATCHED',
-        officerId,
-        officerName: officer.name || 'Field Officer',
-        dispatchScore: candidateEvaluation.score,
-        dispatchBreakdown: candidateEvaluation.breakdown,
       }
     )
 
@@ -331,7 +243,7 @@ export async function dispatchComplaintToOfficer(
     transaction.update(complaintRef, complaintUpdates)
 
     // Update target officer workload atomically
-    if (!isSameOfficer) {
+    if (!isSameOfficer || complaint.workloadReleased) {
       transaction.update(officerRef, {
         activeComplaints: currentActive + 1,
         activeCount: currentActive + 1,
@@ -542,6 +454,11 @@ export async function acceptComplaintResolution(
     throw new Error('Authentication required to accept resolution')
   }
 
+  const comment = typeof feedback.comment === 'string' ? feedback.comment.trim() : ''
+  if (comment.length > 1000) {
+    throw new Error('Feedback comment must be 1000 characters or fewer')
+  }
+
   const firestoreDb = options.customDb || db
   const complaintRef = doc(firestoreDb, 'issues', complaintId)
 
@@ -567,23 +484,11 @@ export async function acceptComplaintResolution(
       throw new Error('The 5-day review period for this resolution has expired')
     }
 
-    const assignedOfficerId = complaint.assignedOfficerId || complaint.assignedWorker?.officerId
-    let officerRef = null
-    let officerData = null
-    if (assignedOfficerId && !complaint.workloadReleased) {
-      officerRef = doc(firestoreDb, 'officers', assignedOfficerId)
-      const officerSnap = await transaction.get(officerRef)
-      if (officerSnap.exists()) {
-        officerData = officerSnap.data()
-      }
-    }
-
     const now = serverTimestamp()
     const rating =
       typeof feedback.rating === 'number' && feedback.rating >= 1 && feedback.rating <= 5
         ? feedback.rating
         : null
-    const comment = typeof feedback.comment === 'string' ? feedback.comment.trim() : ''
 
     const updates = {
       status: 'Resolved',
@@ -609,7 +514,7 @@ export async function acceptComplaintResolution(
       complaint,
       {
         actorUid: citizenUser.uid,
-        action: 'Resolution accepted by citizen',
+        action: 'Resolution accepted',
         previousStatus: 'Pending Verification',
         newStatus: 'Resolved',
         remarks: comment || 'Citizen verified and accepted resolution.',
@@ -620,24 +525,6 @@ export async function acceptComplaintResolution(
     updates.auditChainHeadHash = chained.auditChainHeadHash
 
     transaction.update(complaintRef, updates)
-    stageGlobalStatsTransition(
-      transaction,
-      {
-        prevStatus: complaint.status,
-        nextStatus: 'Resolved',
-        category: complaint.category,
-        prevDepartment: complaint.department,
-      },
-      firestoreDb
-    )
-    decrementOfficerWorkloadIfNeeded(transaction, officerRef, officerData)
-    stageConsolidatedResolutionNotifications(
-      transaction,
-      firestoreDb,
-      complaintId,
-      complaint,
-      citizenUser.uid
-    )
 
     return {
       success: true,
@@ -663,6 +550,9 @@ export async function disputeComplaintResolution(
   const trimmedExplanation = typeof explanation === 'string' ? explanation.trim() : ''
   if (!trimmedExplanation) {
     throw new Error('A detailed dispute explanation is required')
+  }
+  if (trimmedExplanation.length > 2000) {
+    throw new Error('Dispute explanation must be 2000 characters or fewer')
   }
 
   const firestoreDb = options.customDb || db
@@ -706,7 +596,7 @@ export async function disputeComplaintResolution(
       complaint,
       {
         actorUid: citizenUser.uid,
-        action: 'Resolution disputed by citizen',
+        action: 'Resolution disputed',
         previousStatus: 'Pending Verification',
         newStatus: 'Disputed',
         remarks: `${reason}: ${trimmedExplanation}`,
@@ -716,6 +606,7 @@ export async function disputeComplaintResolution(
     transaction.update(complaintRef, {
       status: 'Disputed',
       dispute: disputeRecord,
+      disputedAt: now,
       auditEventCount: chained.auditEventCount,
       auditChainHeadHash: chained.auditChainHeadHash,
       updatedAt: now,
@@ -793,7 +684,7 @@ export async function reviewComplaintDispute(
       complaint,
       {
         actorUid: adminUser.uid,
-        action: outcome === 'UPHOLD_DISPUTE' ? 'Dispute upheld for rework' : 'Dispute overruled',
+        action: 'Dispute reviewed',
         previousStatus: 'Disputed',
         newStatus: nextStatus,
         remarks: trimmedRemarks,
@@ -823,24 +714,7 @@ export async function reviewComplaintDispute(
       if (shouldDecrementOnResolve) {
         decrementOfficerWorkloadIfNeeded(transaction, officerRef, officerData)
       }
-      stageConsolidatedResolutionNotifications(
-        transaction,
-        firestoreDb,
-        complaintId,
-        complaint,
-        adminUser.uid
-      )
     }
-    stageGlobalStatsTransition(
-      transaction,
-      {
-        prevStatus: complaint.status,
-        nextStatus,
-        category: complaint.category,
-        prevDepartment: complaint.department,
-      },
-      firestoreDb
-    )
 
     if (complaint.reportedBy) {
       addNotificationToBatch(transaction, {

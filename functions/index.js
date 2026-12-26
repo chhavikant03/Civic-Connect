@@ -27,6 +27,8 @@ export {
   createV1ComplaintTriggers,
 } from './triggers.js'
 
+export { onIssueStatusEffects } from './issueStatusEffects.js'
+
 export { api } from './lib/index.js'
 
 export {
