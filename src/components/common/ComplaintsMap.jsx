@@ -280,7 +280,7 @@ export function ComplaintsMap({
         onError: (err) => console.warn('ComplaintsMap active broadcast listener error:', err),
       }
     )
-    return typeof unsubscribe === 'function' ? unsubscribe : () => {}
+    return typeof unsubscribe === 'function' ? unsubscribe : () => { }
   }, [initialActiveBroadcast])
 
   useEffect(() => {
@@ -452,10 +452,18 @@ export function ComplaintsMap({
               <Layers className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-semibold text-gray-900 dark:text-gray-100 text-sm sm:text-base flex items-center gap-2">
+              <h3 className="font-semibold text-gray-900 dark:text-gray-100 text-sm sm:text-base flex items-center gap-2 flex-wrap">
                 Interactive GIS Map
                 <Badge variant="outline" className="text-xs font-normal">
                   {validFilteredPoints.length} Pinned
+                </Badge>
+                <Badge
+                  variant="outline"
+                  data-testid="iot-telemetry-feed-badge"
+                  className="text-xs font-medium border-cyan-300 bg-cyan-50 text-cyan-800 dark:border-cyan-800 dark:bg-cyan-950/50 dark:text-cyan-300 gap-1.5"
+                >
+                  <span className="h-2 w-2 rounded-full bg-cyan-500 animate-pulse" />
+                  IoT Telemetry Feed ({complaints.filter((c) => c?.source === 'iot_sensor').length})
                 </Badge>
               </h3>
               <p className="text-xs text-gray-500 dark:text-gray-400">
@@ -551,11 +559,10 @@ export function ComplaintsMap({
             aria-pressed={showWardBoundaries}
             data-testid="ward-boundaries-toggle"
             onClick={handleToggleWardBoundaries}
-            className={`inline-flex items-center gap-1.5 rounded-full border-2 px-3 py-1 text-xs font-semibold tracking-tight transition-all duration-150 select-none ${
-              showWardBoundaries
+            className={`inline-flex items-center gap-1.5 rounded-full border-2 px-3 py-1 text-xs font-semibold tracking-tight transition-all duration-150 select-none ${showWardBoundaries
                 ? 'border-stone-900 bg-amber-100 text-stone-950 shadow-[2px_2px_0px_0px_rgba(28,25,23,0.9)] dark:border-amber-300 dark:bg-amber-950/80 dark:text-amber-100 dark:shadow-[2px_2px_0px_0px_rgba(252,211,77,0.75)]'
                 : 'border-dashed border-stone-400 bg-stone-50 text-stone-700 hover:border-stone-700 hover:bg-stone-100 dark:border-stone-600 dark:bg-stone-800/80 dark:text-stone-200 dark:hover:border-stone-400'
-            }`}
+              }`}
           >
             <Compass className="w-3.5 h-3.5 shrink-0" />
             <span>Show Ward Boundaries</span>
@@ -685,14 +692,14 @@ export function ComplaintsMap({
                     pathOptions={{
                       color:
                         activeBroadcast.severity === 'emergency' ||
-                        activeBroadcast.severity === 'critical'
+                          activeBroadcast.severity === 'critical'
                           ? '#dc2626'
                           : activeBroadcast.severity === 'warning'
                             ? '#d97706'
                             : '#2563eb',
                       fillColor:
                         activeBroadcast.severity === 'emergency' ||
-                        activeBroadcast.severity === 'critical'
+                          activeBroadcast.severity === 'critical'
                           ? '#ef4444'
                           : activeBroadcast.severity === 'warning'
                             ? '#f59e0b'
@@ -733,14 +740,14 @@ export function ComplaintsMap({
                   pathOptions={{
                     color:
                       activeBroadcast.severity === 'emergency' ||
-                      activeBroadcast.severity === 'critical'
+                        activeBroadcast.severity === 'critical'
                         ? '#dc2626'
                         : activeBroadcast.severity === 'warning'
                           ? '#d97706'
                           : '#2563eb',
                     fillColor:
                       activeBroadcast.severity === 'emergency' ||
-                      activeBroadcast.severity === 'critical'
+                        activeBroadcast.severity === 'critical'
                         ? '#ef4444'
                         : activeBroadcast.severity === 'warning'
                           ? '#f59e0b'
