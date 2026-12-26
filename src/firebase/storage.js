@@ -90,6 +90,48 @@ export function validateProfilePhoto(file) {
 }
 
 /**
+ * Verify the actual file signature instead of trusting browser MIME metadata.
+ */
+export async function validateImageSignature(file, allowedFormats = ['jpeg', 'png']) {
+  if (!file || typeof file.slice !== 'function') {
+    return { valid: false, error: 'Invalid image file.' }
+  }
+
+  const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer())
+
+  const isJpeg =
+    bytes.length >= 3 &&
+    bytes[0] === 0xff &&
+    bytes[1] === 0xd8 &&
+    bytes[2] === 0xff
+
+  const isPng =
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+
+  const isWebp =
+    bytes.length >= 12 &&
+    String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF' &&
+    String.fromCharCode(...bytes.slice(8, 12)) === 'WEBP'
+
+  const valid =
+    (allowedFormats.includes('jpeg') && isJpeg) ||
+    (allowedFormats.includes('png') && isPng) ||
+    (allowedFormats.includes('webp') && isWebp)
+
+  return valid
+    ? { valid: true }
+    : { valid: false, error: 'File content does not match a supported image format.' }
+}
+
+/**
  * Sanitizes a filename to prevent path traversal or invalid characters.
  *
  * @param {string} name
@@ -292,6 +334,10 @@ export async function uploadComplaintPhoto(
   }
 
   const validation = validateComplaintPhoto(file)
+  const signatureValidation = await validateImageSignature(file, ['jpeg', 'png'])
+  if (!signatureValidation.valid) {
+    throw new Error(signatureValidation.error)
+  }
   if (!validation.valid) {
     throw new Error(validation.error)
   }
@@ -374,6 +420,10 @@ export async function uploadProfilePhoto(file, userId, customStorage = storage) 
   }
 
   const validation = validateProfilePhoto(file)
+  const signatureValidation = await validateImageSignature(file, ['jpeg', 'png', 'webp'])
+  if (!signatureValidation.valid) {
+    throw new Error(signatureValidation.error)
+  }
   if (!validation.valid) {
     throw new Error(validation.error)
   }
@@ -573,6 +623,10 @@ export async function uploadResolutionProof(file, complaintId, customStorage = s
     throw new Error('A valid complaint ID is required for resolution proof upload.')
   }
   const validation = validateComplaintPhoto(file)
+  const signatureValidation = await validateImageSignature(file, ['jpeg', 'png'])
+  if (!signatureValidation.valid) {
+    throw new Error(signatureValidation.error)
+  }
   if (!validation.valid) {
     throw new Error(validation.error)
   }
@@ -643,6 +697,10 @@ export async function uploadDisputePhoto(file, complaintId, customStorage = stor
     throw new Error('A valid complaint ID is required for dispute photo upload.')
   }
   const validation = validateComplaintPhoto(file)
+  const signatureValidation = await validateImageSignature(file, ['jpeg', 'png'])
+  if (!signatureValidation.valid) {
+    throw new Error(signatureValidation.error)
+  }
   if (!validation.valid) {
     throw new Error(validation.error)
   }
