@@ -39,6 +39,16 @@ service cloud.firestore {
       );
     }
 
+    function isOfficerAuthorizedForIssue(issueData) {
+      let officerPath = /databases/$(database)/documents/officers/$(request.auth.uid);
+      return isOfficer() &&
+             isAssignedOfficerToIssue(issueData) &&
+             exists(officerPath) &&
+             get(officerPath).data.get('active', true) != false &&
+             get(officerPath).data.get('department', '') == issueData.get('department', '') &&
+             get(officerPath).data.get('wardId', null) == issueData.get('wardId', null);
+    }
+
     function isNonEmptyString(value, maxLength) {
       return value is string && value.size() > 0 && value.size() <= maxLength;
     }
@@ -481,8 +491,7 @@ service cloud.firestore {
       function isOfficerFieldWorkUpdate() {
         let diff = request.resource.data.diff(resource.data);
         let proof = request.resource.data.get('resolutionProof', null);
-        return isOfficer() &&
-               isAssignedOfficerToIssue(resource.data) &&
+        return isOfficerAuthorizedForIssue(resource.data) &&
                resource.data.status == 'In Progress' &&
                request.resource.data.status == 'Pending Verification' &&
                diff.affectedKeys().hasOnly([
@@ -504,7 +513,7 @@ service cloud.firestore {
       // public map, duplicate detection and consolidated-ticket lookup).
       // Field officers are strictly scoped to complaints assigned to them.
       allow read: if isAdmin() ||
-                    (isOfficer() && isAssignedOfficerToIssue(resource.data)) ||
+                    isOfficerAuthorizedForIssue(resource.data) ||
                     (isAuthenticated() && !isOfficer());
 
       // Complaint creation is strictly Pending and owned by the author
