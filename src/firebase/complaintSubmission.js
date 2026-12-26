@@ -142,6 +142,12 @@ export async function stageComplaint(transaction, issueRef, complaint, session, 
     aiTriage: complaint.aiTriage || null,
     reportedBy: userId,
     ...evidence,
+    ...(complaint.photoPhash ? { photoPhash: complaint.photoPhash } : {}),
+    recycledPhotoFlag: Boolean(complaint.recycledPhotoFlag),
+    ...(complaint.recycledPhotoMatchId ? { recycledPhotoMatchId: complaint.recycledPhotoMatchId } : {}),
+    ...(complaint.recycledPhotoHammingDistance !== undefined
+      ? { recycledPhotoHammingDistance: complaint.recycledPhotoHammingDistance }
+      : {}),
     endorsedBy: [],
     endorsementCount: 0,
     upvotesCount: 0,

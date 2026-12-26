@@ -19,6 +19,7 @@ import VoiceRecorder from '@/components/citizen/VoiceRecorder'
 import { buildBilingualComplaintFields } from '@/utils/voiceTranslation'
 import { AITriageCard } from '@/components/citizen/AITriageCard'
 import { analyzeComplaintPhoto } from '@/utils/aiTriage'
+import { computeDHash, checkWardRecycledPhoto } from '@/utils/imageHash'
 import {
   buildOCRSuggestions,
   cleanOCRText,
@@ -196,6 +197,7 @@ export function ReportPage() {
 
   const [photoFile, setPhotoFile] = useState(null)
   const [photoPreview, setPhotoPreview] = useState(null)
+  const [photoPhash, setPhotoPhash] = useState(null)
   const [photoUploadProgress, setPhotoUploadProgress] = useState(0)
   const [ocrRunning, setOcrRunning] = useState(false)
   const [ocrText, setOcrText] = useState('')
@@ -383,8 +385,15 @@ export function ReportPage() {
     if (photoPreview) URL.revokeObjectURL(photoPreview)
     setPhotoFile(file)
     setPhotoPreview(URL.createObjectURL(file))
+    setPhotoPhash(null)
     setOcrText('')
     setOcrAttempted(false)
+
+    computeDHash(file)
+      .then((hash) => {
+        if (hash) setPhotoPhash(hash)
+      })
+      .catch(() => {})
 
     // Kick off AI multimodal vision triage
     const currentTriageId = ++triageRequestId.current
@@ -427,6 +436,7 @@ export function ReportPage() {
     if (photoPreview) URL.revokeObjectURL(photoPreview)
     setPhotoFile(null)
     setPhotoPreview(null)
+    setPhotoPhash(null)
     setAiTriageResult(null)
     setAiTriageRunning(false)
     setTriageSeverity(null)
@@ -712,6 +722,17 @@ const remaining = getRemainingCooldown(user?.uid)
         const validation = validateComplaintPhoto(photoFile)
         if (!validation.valid) throw new Error(validation.error)
       }
+      const resolvedPhash = photoPhash || (photoFile ? await computeDHash(photoFile).catch(() => null) : null)
+      const recycledMatches =
+        resolvedPhash && navigator.onLine
+          ? await checkWardRecycledPhoto({
+              db,
+              phash: resolvedPhash,
+              wardId: resolvedJurisdiction?.wardId || null,
+            })
+          : []
+      const topRecycledMatch = recycledMatches[0] || null
+
       const complaint = {
         ...fields,
         wardId: resolvedJurisdiction?.wardId || null,
@@ -724,6 +745,14 @@ const remaining = getRemainingCooldown(user?.uid)
         longitude: longitude.trim() === '' ? null : Number(longitude),
         userId: user.uid,
         photoFile: photoFile || null,
+        ...(resolvedPhash ? { photoPhash: resolvedPhash } : {}),
+        ...(topRecycledMatch
+          ? {
+              recycledPhotoFlag: true,
+              recycledPhotoMatchId: topRecycledMatch.complaintId,
+              recycledPhotoHammingDistance: topRecycledMatch.hammingDistance,
+            }
+          : { recycledPhotoFlag: false }),
         audioBlob: voiceNote?.blob || null,
         audioDuration: voiceNote?.durationSeconds ?? null,
         audioMimeType: voiceNote?.contentType || null,

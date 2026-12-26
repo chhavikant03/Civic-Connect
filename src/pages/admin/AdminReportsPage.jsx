@@ -1007,6 +1007,20 @@ export function AdminReportsPage() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5 justify-end">
+                      {complaint.recycledPhotoFlag && (
+                        <Badge
+                          variant="destructive"
+                          data-testid="recycled-photo-badge"
+                          title={
+                            complaint.recycledPhotoMatchId
+                              ? `Matches ${complaint.recycledPhotoMatchId} (Hamming distance: ${complaint.recycledPhotoHammingDistance ?? 0})`
+                              : 'Recycled or duplicate photo detected'
+                          }
+                          className="text-[10px] font-bold whitespace-nowrap"
+                        >
+                          Recycled Photo Alert
+                        </Badge>
+                      )}
                       {complaint.isEscalated && (
                         <Badge
                           variant="destructive"

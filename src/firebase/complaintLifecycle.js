@@ -3,6 +3,7 @@ import { db } from './services'
 import { addNotificationToBatch } from './notifications'
 import { buildComplaintEvent, stageChainedComplaintEvent } from './complaintEvents'
 import { evaluateCandidateOfficer, DEFAULT_MAX_CAPACITY } from './officerDispatch'
+import { hammingDistanceHex, PHASH_SIMILARITY_THRESHOLD } from '../utils/imageHash'
 import {
   DEFAULT_SLA_POLICY,
   DEFAULT_SLA_POLICY_VERSION,
@@ -381,6 +382,16 @@ export async function submitResolutionForVerification(
       }
     }
 
+    if (
+      complaint.photoPhash &&
+      resolutionProof?.phash &&
+      hammingDistanceHex(complaint.photoPhash, resolutionProof.phash) <= PHASH_SIMILARITY_THRESHOLD
+    ) {
+      throw new Error(
+        'Resolution photo matches the original before-repair photo (Hamming distance <= 5). Upload a new after-repair photo.'
+      )
+    }
+
     const now = serverTimestamp()
     const verificationDeadline = Timestamp.fromMillis(Date.now() + VERIFICATION_WINDOW_MS)
     const normalizedProof = {
@@ -484,6 +495,16 @@ export async function acceptComplaintResolution(
       throw new Error('The 5-day review period for this resolution has expired')
     }
 
+    if (
+      complaint.photoPhash &&
+      resolutionProof?.phash &&
+      hammingDistanceHex(complaint.photoPhash, resolutionProof.phash) <= PHASH_SIMILARITY_THRESHOLD
+    ) {
+      throw new Error(
+        'Resolution photo matches the original before-repair photo (Hamming distance <= 5). Upload a new after-repair photo.'
+      )
+    }
+
     const now = serverTimestamp()
     const rating =
       typeof feedback.rating === 'number' && feedback.rating >= 1 && feedback.rating <= 5
@@ -580,6 +601,16 @@ export async function disputeComplaintResolution(
       throw new Error('The 5-day review period for this resolution has expired')
     }
 
+    if (
+      complaint.photoPhash &&
+      resolutionProof?.phash &&
+      hammingDistanceHex(complaint.photoPhash, resolutionProof.phash) <= PHASH_SIMILARITY_THRESHOLD
+    ) {
+      throw new Error(
+        'Resolution photo matches the original before-repair photo (Hamming distance <= 5). Upload a new after-repair photo.'
+      )
+    }
+
     const now = serverTimestamp()
     const disputeRecord = {
       reason,
@@ -667,6 +698,16 @@ export async function reviewComplaintDispute(
       if (officerSnap.exists()) {
         officerData = officerSnap.data()
       }
+    }
+
+    if (
+      complaint.photoPhash &&
+      resolutionProof?.phash &&
+      hammingDistanceHex(complaint.photoPhash, resolutionProof.phash) <= PHASH_SIMILARITY_THRESHOLD
+    ) {
+      throw new Error(
+        'Resolution photo matches the original before-repair photo (Hamming distance <= 5). Upload a new after-repair photo.'
+      )
     }
 
     const now = serverTimestamp()
@@ -775,6 +816,16 @@ export async function autoVerifyExpiredComplaint(
       }
     }
 
+    if (
+      complaint.photoPhash &&
+      resolutionProof?.phash &&
+      hammingDistanceHex(complaint.photoPhash, resolutionProof.phash) <= PHASH_SIMILARITY_THRESHOLD
+    ) {
+      throw new Error(
+        'Resolution photo matches the original before-repair photo (Hamming distance <= 5). Upload a new after-repair photo.'
+      )
+    }
+
     const now = serverTimestamp()
     const chained = await stageChainedComplaintEvent(
       transaction,
@@ -847,6 +898,16 @@ export async function pauseComplaintSla(
 
     if (complaint.slaPause?.isPaused === true) {
       throw new Error('SLA clock is already paused for this complaint')
+    }
+
+    if (
+      complaint.photoPhash &&
+      resolutionProof?.phash &&
+      hammingDistanceHex(complaint.photoPhash, resolutionProof.phash) <= PHASH_SIMILARITY_THRESHOLD
+    ) {
+      throw new Error(
+        'Resolution photo matches the original before-repair photo (Hamming distance <= 5). Upload a new after-repair photo.'
+      )
     }
 
     const now = serverTimestamp()
@@ -936,6 +997,16 @@ export async function resumeComplaintSla(
 
     if (!complaint.slaPause || complaint.slaPause.isPaused !== true) {
       throw new Error('SLA clock is not currently paused for this complaint')
+    }
+
+    if (
+      complaint.photoPhash &&
+      resolutionProof?.phash &&
+      hammingDistanceHex(complaint.photoPhash, resolutionProof.phash) <= PHASH_SIMILARITY_THRESHOLD
+    ) {
+      throw new Error(
+        'Resolution photo matches the original before-repair photo (Hamming distance <= 5). Upload a new after-repair photo.'
+      )
     }
 
     const now = serverTimestamp()
@@ -1068,6 +1139,16 @@ export async function recordSlaEscalation(
     // Idempotent: create at most one escalation per threshold and policy version
     if (existing[thresholdKey]?.policyVersion === effectivePolicyVersion) {
       return { skipped: true, reason: 'already_escalated' }
+    }
+
+    if (
+      complaint.photoPhash &&
+      resolutionProof?.phash &&
+      hammingDistanceHex(complaint.photoPhash, resolutionProof.phash) <= PHASH_SIMILARITY_THRESHOLD
+    ) {
+      throw new Error(
+        'Resolution photo matches the original before-repair photo (Hamming distance <= 5). Upload a new after-repair photo.'
+      )
     }
 
     const now = serverTimestamp()
