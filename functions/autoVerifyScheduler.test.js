@@ -1,4 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+vi.mock('firebase-functions/v2/scheduler', () => ({ onSchedule: vi.fn((_opts, handler) => handler) }))
+vi.mock('firebase-admin/app', () => ({ getApps: () => [], initializeApp: vi.fn() }))
+vi.mock('firebase-admin/firestore', () => ({
+  getFirestore: vi.fn(),
+  Timestamp: { fromDate: (d) => ({ toMillis: () => d.getTime() }) },
+  FieldValue: { serverTimestamp: () => 'SERVER_TS' },
+}))
+
 import { processExpiredPendingVerifications } from './autoVerifyScheduler.js'
 
 describe('processExpiredPendingVerifications', () => {
@@ -160,5 +169,75 @@ describe('processExpiredPendingVerifications', () => {
     expect(result.autoVerifiedCount).toBe(0)
     expect(result.skippedCount).toBe(1)
     expect(transactionUpdates).toHaveLength(0)
+  })
+
+  it('preserves cryptographic audit hash-chain continuity on auto-verification (#640)', async () => {
+    const pastDate = new Date(Date.now() - 6 * 24 * 60 * 60 * 1000)
+    mockDocs = [
+      {
+        id: 'issue-chain',
+        ref: {
+          id: 'issue-chain',
+          collection: vi.fn(() => ({ doc: vi.fn(() => ({ id: 'event-chain' })) })),
+        },
+        data: {
+          complaintId: 'CMP-CHAIN',
+          status: 'Pending Verification',
+          verificationDeadline: { toMillis: () => pastDate.getTime() },
+          lastEventHash: 'abc123prevhash',
+          auditSequence: 3,
+        },
+      },
+    ]
+
+    const result = await processExpiredPendingVerifications(new Date(), mockDb)
+    expect(result.autoVerifiedCount).toBe(1)
+    expect(transactionUpdates[0].data.auditSequence).toBe(4)
+    expect(transactionUpdates[0].data.lastEventHash).toMatch(/^[a-f0-9]{64}$/)
+    expect(transactionSets[0].data.previousHash).toBe('abc123prevhash')
+    expect(transactionSets[0].data.eventHash).toBe(transactionUpdates[0].data.lastEventHash)
+    expect(transactionSets[0].data.sequence).toBe(4)
+  })
+
+  it('drains multiple pages via startAfter cursor pagination (#640)', async () => {
+    const pastDate = new Date(Date.now() - 6 * 24 * 60 * 60 * 1000)
+    const makeDoc = (id) => ({
+      id,
+      ref: { id, collection: vi.fn(() => ({ doc: vi.fn(() => ({ id: `ev-${id}` })) })) },
+      data: {
+        status: 'Pending Verification',
+        verificationDeadline: { toMillis: () => pastDate.getTime() },
+      },
+    })
+    const allDocs = [makeDoc('i1'), makeDoc('i2'), makeDoc('i3')]
+    mockDocs = allDocs
+
+    let cursorIdx = 0
+    const pagedDb = {
+      collection: vi.fn((colName) => {
+        if (colName !== 'issues') return { doc: vi.fn(() => ({ id: 'n' })) }
+        const q = {
+          where: vi.fn(() => q),
+          orderBy: vi.fn(() => q),
+          startAfter: vi.fn((doc) => {
+            cursorIdx = allDocs.findIndex((d) => d.id === doc.id) + 1
+            return q
+          }),
+          limit: vi.fn((lim) => ({
+            get: vi.fn(async () => {
+              const slice = allDocs.slice(cursorIdx, cursorIdx + lim)
+              return { empty: slice.length === 0, size: slice.length, docs: slice }
+            }),
+          })),
+        }
+        return q
+      }),
+      runTransaction: mockDb.runTransaction,
+    }
+
+    const result = await processExpiredPendingVerifications(new Date(), pagedDb, 2, { maxPages: 5 })
+    expect(result.pagesProcessed).toBe(2)
+    expect(result.processedCount).toBe(3)
+    expect(result.autoVerifiedCount).toBe(3)
   })
 })
