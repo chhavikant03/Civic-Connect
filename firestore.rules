@@ -374,6 +374,42 @@ service cloud.firestore {
                data.updatedAt == request.time;
       }
 
+      // New audit values must match an event that continues the chain in the same write.
+      function isValidAuditAppend() {
+        let data = request.resource.data;
+        return !data.diff(resource.data).affectedKeys().hasAny(['auditEventCount', 'auditChainHeadHash']) ||
+               (data.auditEventCount == resource.data.get('auditEventCount', 0) + 1 &&
+                data.auditChainHeadHash.matches('^[0-9a-f]{64}$') &&
+                isMatchingAuditEvent(
+                  getAfter(/databases/$(database)/documents/issues/$(issueId)/events/$(data.auditChainHeadHash)).data));
+      }
+
+      function isMatchingAuditEvent(event) {
+        return event.eventHash == request.resource.data.auditChainHeadHash &&
+               event.sequence == request.resource.data.auditEventCount &&
+               event.prevHash == resource.data.get('auditChainHeadHash',
+                 '0000000000000000000000000000000000000000000000000000000000000000') &&
+               event.timestamp == request.time;
+      }
+
+      function isOptionalAcceptanceFeedback() {
+        let feedback = request.resource.data.get('resolutionFeedback', null);
+        return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['resolutionFeedback']) ||
+               (feedback.keys().hasOnly(['rating', 'comment', 'submittedBy', 'submittedAt']) &&
+                feedback.get('rating', 1) is int && feedback.get('rating', 1) >= 1 && feedback.get('rating', 1) <= 5 &&
+                isOptionalString(feedback.get('comment', null), 1000) &&
+                feedback.submittedBy == request.auth.uid &&
+                feedback.submittedAt == request.time);
+      }
+
+      function isOptionalReopenEscalation() {
+        let data = request.resource.data;
+        return !data.diff(resource.data).affectedKeys().hasAny(['isEscalated', 'escalatedAt', 'escalationReason']) ||
+               (data.isEscalated == true &&
+                data.escalatedAt == request.time &&
+                data.escalationReason == 'Reopened after resolution');
+      }
+
       function isResolutionFeedback() {
         let feedback = request.resource.data.get('feedback', {});
         let allowedTags = ['Prompt', 'Clean Work', 'Delayed', 'Incomplete'];
@@ -406,7 +442,10 @@ service cloud.firestore {
                resolvedAt <= request.time &&
                request.time <= resolvedAt + duration.value(7, 'd') &&
                request.resource.data.diff(resource.data).affectedKeys()
-                 .hasOnly(['status', 'reopenReason', 'reopenedAt', 'updatedAt']) &&
+                 .hasOnly(['status', 'reopenReason', 'reopenedAt', 'updatedAt', 'isEscalated', 'escalatedAt',
+                   'escalationReason', 'auditEventCount', 'auditChainHeadHash']) &&
+               isOptionalReopenEscalation() &&
+               isValidAuditAppend() &&
                reason is string && reason.size() <= 1000 &&
                !reason.matches('[\\s\\p{Z}\\x0B\\x{FEFF}]*') &&
                request.resource.data.get('reopenedAt', null) == request.time &&
@@ -419,7 +458,10 @@ service cloud.firestore {
         return resource.data.status == 'Pending Verification' &&
                request.resource.data.status == 'Resolved' &&
                (deadline == null || request.time <= deadline) &&
-               diff.affectedKeys().hasOnly(['status', 'resolvedAt', 'updatedAt', 'acceptedBy', 'acceptedAt', 'feedback']) &&
+               diff.affectedKeys().hasOnly(['status', 'resolvedAt', 'updatedAt', 'acceptedBy', 'acceptedAt', 'feedback',
+                 'resolutionFeedback', 'auditEventCount', 'auditChainHeadHash']) &&
+               isOptionalAcceptanceFeedback() &&
+               isValidAuditAppend() &&
                request.resource.data.get('acceptedBy', null) == request.auth.uid &&
                request.resource.data.get('acceptedAt', null) == request.time &&
                request.resource.data.get('resolvedAt', null) == request.time &&
@@ -434,7 +476,9 @@ service cloud.firestore {
         return resource.data.status == 'Pending Verification' &&
                request.resource.data.status == 'Disputed' &&
                (deadline == null || request.time <= deadline) &&
-               diff.affectedKeys().hasOnly(['status', 'dispute', 'disputedAt', 'updatedAt', 'disputeCount']) &&
+               diff.affectedKeys().hasOnly(['status', 'dispute', 'disputedAt', 'updatedAt', 'disputeCount',
+                 'auditEventCount', 'auditChainHeadHash']) &&
+               isValidAuditAppend() &&
                disputeData is map &&
                disputeData.get('reason', '') in allowedReasons &&
                isNonEmptyString(disputeData.get('explanation', ''), 2000) &&
@@ -497,8 +541,10 @@ service cloud.firestore {
                diff.affectedKeys().hasOnly([
                  'status', 'resolutionNotes', 'resolutionProof', 'resolutionPhotos',
                  'verificationDeadline', 'submittedForVerificationBy',
-                 'submittedForVerificationAt', 'workloadReleased', 'updatedAt'
+                 'submittedForVerificationAt', 'workloadReleased', 'updatedAt',
+                 'auditEventCount', 'auditChainHeadHash'
                ]) &&
+               isValidAuditAppend() &&
                isNonEmptyString(request.resource.data.get('resolutionNotes', ''), 2000) &&
                proof is map &&
                proof.get('path', '') is string &&
@@ -697,7 +743,6 @@ service cloud.firestore {
                   data.eventHash.matches('^[0-9a-f]{64}$') &&
                   getAfter(issuePath).data.get('auditEventCount', 0) == data.sequence &&
                   getAfter(issuePath).data.get('auditChainHeadHash', '') == data.eventHash);
-        }
         }
 
         function isComplaintAuthor() {

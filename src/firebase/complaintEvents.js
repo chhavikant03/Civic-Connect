@@ -163,8 +163,7 @@ export async function stageChainedComplaintEvent(
   firestoreDb,
   issueId,
   complaintData = {},
-  eventFields = {},
-  extraFields = {}
+  eventFields = {}
 ) {
   const currentCount =
     typeof complaintData?.auditEventCount === 'number' && Number.isInteger(complaintData.auditEventCount)
@@ -179,17 +178,19 @@ export async function stageChainedComplaintEvent(
   const sequence = currentCount + 1
   const eventData = await buildChainedComplaintEvent({
     ...eventFields,
+    // The rules reject audit remarks over 1000 characters.
+    remarks: String(eventFields.remarks || '').slice(0, 1000),
     sequence,
     prevHash,
   })
-  const fullEventData = { ...eventData, ...extraFields }
 
-  const eventRef = doc(collection(firestoreDb, `issues/${issueId}/events`))
-  transaction.set(eventRef, fullEventData)
+  // The hash is the document ID so the rules can find the event from auditChainHeadHash.
+  const eventRef = doc(firestoreDb, `issues/${issueId}/events`, eventData.eventHash)
+  transaction.set(eventRef, eventData)
 
   return {
     eventRef,
-    eventData: fullEventData,
+    eventData,
     auditEventCount: sequence,
     auditChainHeadHash: eventData.eventHash,
   }

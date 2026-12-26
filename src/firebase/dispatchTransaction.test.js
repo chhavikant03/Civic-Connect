@@ -98,8 +98,8 @@ describe('dispatchComplaintToOfficer Transaction', () => {
 
     expect(events).toHaveLength(1)
     expect(events[0].actorUid).toBe('admin-1')
-    expect(events[0].eventType).toBe('OFFICER_DISPATCHED')
-    expect(events[0].officerId).toBe('off-1')
+    expect(events[0].action).toBe('Field worker designated')
+    expect(events[0].remarks).toContain('Officer Vikram')
     expect(events[0].newStatus).toBe('In Progress')
 
     // Verify citizen notification queued
@@ -303,7 +303,7 @@ describe('dispatchComplaintToOfficer Transaction', () => {
       expect(runtime.store.read('officers/off-reopened').activeComplaints).toBe(0)
     })
 
-    it('increments assigned officer activeComplaints when complaint transitions Resolved -> Reopened', async () => {
+    it('leaves the officer workload to the Cloud Function when a citizen reopens', async () => {
       runtime.store.write('officers/off-reopen-target', {
         name: 'Officer Target',
         activeComplaints: 2,
@@ -323,7 +323,7 @@ describe('dispatchComplaintToOfficer Transaction', () => {
         () => null
       )
 
-      expect(runtime.store.read('officers/off-reopen-target').activeComplaints).toBe(3)
+      expect(runtime.store.read('officers/off-reopen-target').activeComplaints).toBe(2)
     })
 
     it('does not decrement twice if duplicate terminal transition is attempted', async () => {

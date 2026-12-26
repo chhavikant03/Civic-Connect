@@ -116,8 +116,8 @@ describe('Cryptographic Hash-Chain Audit Engine (Issue #320)', () => {
     })
 
     const issueDoc = runtime.store.read('issues/iss-1')
-    const evt1 = runtime.store.read('issues/iss-1/events/evt-1')
-    const evt2 = runtime.store.read('issues/iss-1/events/evt-2')
+    const evt2 = runtime.store.read(`issues/iss-1/events/${issueDoc.auditChainHeadHash}`)
+    const evt1 = runtime.store.read(`issues/iss-1/events/${evt2.prevHash}`)
 
     expect(issueDoc.auditEventCount).toBe(2)
     expect(evt1.sequence).toBe(1)

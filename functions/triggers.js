@@ -447,7 +447,11 @@ export const onIssueCreated = onDocumentCreated('issues/{issueId}', async (event
 })
 
 export const onIssueUpdated = onDocumentUpdated('issues/{issueId}', async (event) => {
-  return handleComplaintUpdate(event.data, { params: event.params }, issueEmailOptions())
+  const app = getApps().find(({ name }) => name === '[DEFAULT]') ?? initializeApp()
+  return handleComplaintUpdate(event.data, { params: event.params }, {
+    ...issueEmailOptions(),
+    firestore: getFirestore(app),
+  })
 })
 
 /**

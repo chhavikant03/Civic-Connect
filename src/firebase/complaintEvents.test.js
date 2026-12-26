@@ -127,7 +127,9 @@ it('commitComplaintTransition commits audit event atomically with issue changes'
   )
 
   expect(runtime.store.read(issuePath).status).toBe('In Progress')
-  const event = runtime.store.read('issues/issue-55/events/1')
+  const event = runtime.store.read(
+    `issues/issue-55/events/${runtime.store.read(issuePath).auditChainHeadHash}`
+  )
   expect(event).toMatchObject({
     timestamp: 'server-time',
     actorUid: 'admin-2',
