@@ -56,7 +56,11 @@ function isPortInUse(port) {
  */
 async function checkPortAvailability() {
   const occupied = []
-  for (const { name, port } of REQUIRED_PORTS) {
+  const requiredPorts = isFirestoreOnly
+    ? REQUIRED_PORTS.filter(({ name }) => name !== 'Storage')
+    : REQUIRED_PORTS
+
+  for (const { name, port } of requiredPorts) {
     if (await isPortInUse(port)) {
       occupied.push({ name, port })
     }
