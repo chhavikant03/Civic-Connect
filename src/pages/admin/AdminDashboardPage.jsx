@@ -359,6 +359,17 @@ export function AdminDashboardPage() {
         description={t('adminDashboardDescription')}
       />
 
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <Badge
+          variant="outline"
+          data-testid="admin-iot-telemetry-badge"
+          className="inline-flex items-center gap-1.5 border-cyan-300 bg-cyan-50 px-2.5 py-1 text-xs font-medium text-cyan-800 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-300"
+        >
+          <span className="h-2 w-2 rounded-full bg-cyan-500 animate-pulse" />
+          IoT Telemetry Feed: {complaints.filter((c) => c?.source === 'iot_sensor').length} Sensor Alert(s)
+        </Badge>
+      </div>
+
       {!loading && (
         <div className="mb-4 space-y-1 break-words text-xs text-gray-600 dark:text-gray-300">
           {aggregates && <p>Totals, status, workload and feedback ratings · {coverageText(analyticsCoverage(
