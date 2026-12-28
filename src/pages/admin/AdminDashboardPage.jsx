@@ -60,12 +60,6 @@ const WardHealthScorecard = lazy(() =>
   }))
 )
 
-const TopVotedProposalsCard = lazy(() =>
-  import('@/components/admin/TopVotedProposalsCard').then((m) => ({
-    default: m.TopVotedProposalsCard,
-  }))
-)
-
 const WorkOrderDispatchPanel = lazy(() =>
   import('@/components/admin/WorkOrderDispatchPanel').then((m) => ({
     default: m.WorkOrderDispatchPanel,
@@ -450,7 +444,6 @@ export function AdminDashboardPage() {
           }
         >
           <WardHealthScorecard complaints={complaints} source={source} loading={loading} error={windowError} />
-          <TopVotedProposalsCard />
         </Suspense>
       ) : activeTab === 'map' ? (
         <Suspense
