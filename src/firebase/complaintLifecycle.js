@@ -219,25 +219,6 @@ export async function dispatchComplaintToOfficer(
       options.remarks ||
       `Dispatched to officer ${officer.name || officerId} (Score: ${candidateEvaluation.score}/100)`
 
-    const appealHistory = Array.isArray(complaint.appealHistory)
-      ? [...complaint.appealHistory]
-      : [{
-          ...(complaint.dispute || {}),
-          appealId: disputeReview.appealId,
-          appealStage: 1,
-        }]
-
-    const appealIndex = appealHistory.findIndex(
-      (appeal) => appeal.appealId === disputeReview.appealId
-    )
-
-    if (appealIndex >= 0) {
-      appealHistory[appealIndex] = {
-        ...appealHistory[appealIndex],
-        review: disputeReview,
-      }
-    }
-
     const chained = await stageChainedComplaintEvent(
       transaction,
       firestoreDb,
