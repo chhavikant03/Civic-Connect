@@ -620,7 +620,8 @@ export async function disputeComplaintResolution(
       explanation: trimmedExplanation,
       evidence: Array.isArray(evidence) ? evidence : [],
       disputedBy: citizenUser.uid,
-      disputedAt: now,
+      // serverTimestamp() is not allowed inside arrays, and this record goes into appealHistory.
+      disputedAt: Timestamp.now(),
     }
 
     const chained = await stageChainedComplaintEvent(
@@ -710,7 +711,8 @@ export async function reviewComplaintDispute(
       outcome,
       remarks: trimmedRemarks,
       reviewedBy: adminUser.uid,
-      reviewedAt: now,
+      // Stored inside appealHistory, where serverTimestamp() is not allowed.
+      reviewedAt: Timestamp.now(),
     }
 
     const appealHistory = Array.isArray(complaint.appealHistory)

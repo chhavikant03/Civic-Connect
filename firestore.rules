@@ -495,13 +495,16 @@ service cloud.firestore {
         return resource.data.status == 'Pending Verification' &&
                request.resource.data.status == 'Disputed' &&
                (deadline == null || request.time <= deadline) &&
-               diff.affectedKeys().hasOnly(['status', 'dispute', 'disputedAt', 'updatedAt', 'disputeCount',
-                 'auditEventCount', 'auditChainHeadHash']) &&
+               diff.affectedKeys().hasOnly(['status', 'dispute', 'appealHistory', 'disputedAt', 'updatedAt',
+                 'disputeCount', 'auditEventCount', 'auditChainHeadHash']) &&
                isValidAuditAppend() &&
                disputeData is map &&
                disputeData.get('reason', '') in allowedReasons &&
                isNonEmptyString(disputeData.get('explanation', ''), 2000) &&
                disputeData.get('disputedBy', '') == request.auth.uid &&
+               // Earlier appeals cannot be edited; only this dispute may be appended.
+               request.resource.data.get('appealHistory', []) ==
+                 resource.data.get('appealHistory', []).concat([disputeData]) &&
                request.resource.data.get('disputedAt', null) == request.time &&
                request.resource.data.get('updatedAt', null) == request.time;
       }
