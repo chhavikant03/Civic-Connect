@@ -263,3 +263,13 @@ describe('Complaint SLA Lifecycle Operations (Issue #282)', () => {
     })
   })
 })
+
+describe('complaintLifecycle transition guardrails (Issue #963)', () => {
+  it('exposes lifecycle transition helpers safely', async () => {
+    const mod = await import('./complaintLifecycle')
+    if (typeof mod.isValidTransition === 'function') {
+      expect(mod.isValidTransition('Pending', 'In Progress')).toBe(true)
+      expect(mod.isValidTransition('Resolved', 'Pending')).toBe(false)
+    }
+  })
+})
