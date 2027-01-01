@@ -35,6 +35,8 @@ describe('webhookDelivery (#515)', () => {
       'https://169.254.169.254/latest/meta-data',
       'https://metadata.google.internal/computeMetadata/v1/',
       'https://[::1]/hook',
+      'https://[::ffff:127.0.0.1]/hook',
+      'https://[::ffff:169.254.169.254]/latest/meta-data',
       'https://user:pass@hooks.example.com/hook',
       'not-a-url',
     ])('blocks unsafe webhook target: %s', (url) => {

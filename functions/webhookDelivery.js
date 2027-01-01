@@ -46,7 +46,16 @@ function isBlockedIpv6(hostname) {
   if (cleaned.startsWith('fe80:')) return true // link-local
   if (cleaned.startsWith('fc') || cleaned.startsWith('fd')) return true // unique local
   if (cleaned.startsWith('::ffff:')) {
-    return isPrivateOrBlockedIpv4(cleaned.slice(7))
+    const mapped = cleaned.slice(7)
+    if (isPrivateOrBlockedIpv4(mapped)) return true
+    // WHATWG URL normalizes IPv4-mapped IPv6 to hex groups (e.g. ::ffff:7f00:1)
+    const hexMatch = mapped.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/)
+    if (hexMatch) {
+      const hi = parseInt(hexMatch[1], 16)
+      const lo = parseInt(hexMatch[2], 16)
+      const ipv4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`
+      return isPrivateOrBlockedIpv4(ipv4)
+    }
   }
   return false
 }
