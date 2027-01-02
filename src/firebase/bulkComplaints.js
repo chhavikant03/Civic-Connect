@@ -1,4 +1,5 @@
 import { doc, runTransaction, serverTimestamp } from 'firebase/firestore'
+import { CANONICAL_DEPARTMENTS, normalizeDepartmentName } from '../utils/departmentTaxonomy'
 import { db } from './services'
 import { addComplaintEventToBatch } from './complaintEvents'
 import { addNotificationToBatch } from './notifications'
@@ -123,6 +124,11 @@ export async function bulkAssignComplaintsDepartment({
     throw new Error('New department is required for bulk department reassignment')
   }
 
+  const normalizedDepartment = normalizeDepartmentName(newDepartment)
+  if (!CANONICAL_DEPARTMENTS.includes(normalizedDepartment)) {
+    throw new Error(`Invalid receiving department: ${newDepartment}`)
+  }
+
   const complaintMap = normalizeComplaintsMap(complaints)
   const ids = [...new Set(complaintIds)]
   const result = { success: true, count: 0, conflictIds: [], failedIds: [], unchangedIds: [] }
@@ -152,13 +158,23 @@ export async function bulkAssignComplaintsDepartment({
             continue
           }
 
-          if (complaint.department === newDepartment) {
+          if (complaint.department === normalizedDepartment) {
             unchangedIds.push(id)
             continue
           }
 
           const updateData = {
-            department: newDepartment,
+            department: normalizedDepartment,
+            departmentHistory: [
+              ...(Array.isArray(complaint.departmentHistory) ? complaint.departmentHistory : []),
+              {
+                previousDepartment: complaint.department || null,
+                newDepartment: normalizedDepartment,
+                reason: String(remarks || 'Department handoff').trim(),
+                transferredBy: actorUid,
+                transferredAt: serverTimestamp(),
+              },
+            ],
             updatedAt: serverTimestamp(),
           }
           transaction.update(refs[index], updateData)
@@ -172,7 +188,7 @@ export async function bulkAssignComplaintsDepartment({
               action: 'Department assigned',
               previousStatus: complaint.status || null,
               newStatus: complaint.status || null,
-              remarks: remarks || `Bulk department reassignment to ${newDepartment}`,
+              remarks: remarks || `Department handoff to ${newDepartment}`,
             },
             customDb
           )

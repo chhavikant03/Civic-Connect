@@ -16,6 +16,16 @@ import { parseDateInput } from '@/utils/dateRange'
 
 export const REPORTS_PAGE_SIZE = 15
 
+export function classifyQueryError(error) {
+  if (
+    error?.code === 'failed-precondition' &&
+    String(error.message || '').toLowerCase().includes('index')
+  ) {
+    return 'missing-index'
+  }
+
+  return 'query-failed'
+}
 // The Select filter values used by AdminReportsPage mapped to the exact `status`
 // strings stored on `issues` documents (see statusVariant / firestore.rules).
 export const STATUS_FILTER_TO_FIELD_VALUE = {

@@ -273,9 +273,25 @@ export function evaluateCandidateOfficer(candidate, complaint, customWeights = {
 
   const active = candidate?.active !== false
   const activeCount = candidate?.activeComplaints ?? candidate?.activeCount ?? 0
-  const maxCapacity = candidate?.maxCapacity ?? candidate?.capacity ?? DEFAULT_MAX_CAPACITY
+  const department = complaint?.department || candidate?.department
+  const maxCapacity =
+    candidate?.departmentCapacities?.[department] ??
+    candidate?.maxCapacity ??
+    candidate?.capacity ??
+    DEFAULT_MAX_CAPACITY
 
-  const workload = calculateWorkloadScore(activeCount, maxCapacity)
+  const priority = String(complaint?.priority || 'Medium').toLowerCase()
+  const priorityMultiplier =
+    priority === 'critical' ? 2 :
+    priority === 'high' ? 1.5 :
+    priority === 'low' ? 0.75 : 1
+
+  const estimatedEffort = Math.max(
+    0,
+    Number(complaint?.estimatedEffort ?? 1) || 0
+  )
+  const projectedWorkload = Number(activeCount) + estimatedEffort * priorityMultiplier
+  const workload = calculateWorkloadScore(projectedWorkload, maxCapacity)
 
   const proximity = calculateProximityScore(
     complaint?.location || { latitude: complaint?.latitude, longitude: complaint?.longitude },

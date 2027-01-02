@@ -14,6 +14,9 @@ import {
   markScopedPushTokenSynced,
   isScopedPushTokenSynced,
   _resetMessagingInstanceForTests,
+  classifyNotificationFailure,
+  getNotificationRetryState,
+  NOTIFICATION_MAX_ATTEMPTS,
 } from './notifications'
 
 const firestoreState = vi.hoisted(() => ({
@@ -448,5 +451,52 @@ describe('notifications service', () => {
       expect(createdNotification.options.body).toBe('Your complaint is now In Progress')
       expect(createdNotification.options.data.url).toBe('/complaints/CMP-2026-999')
     })
+  })
+})
+
+
+describe('notification delivery recovery', () => {
+  it('classifies temporary and permanent failures', () => {
+    expect(classifyNotificationFailure({ code: 'unavailable' })).toBe('temporary')
+    expect(classifyNotificationFailure({ code: 'deadline-exceeded' })).toBe('temporary')
+    expect(classifyNotificationFailure({ code: 'permission-denied' })).toBe('permanent')
+  })
+
+  it('schedules retries with exponential backoff', () => {
+    const first = getNotificationRetryState({
+      attempts: 0,
+      error: { code: 'unavailable' },
+      now: 10000,
+    })
+
+    const second = getNotificationRetryState({
+      attempts: 1,
+      error: { code: 'unavailable' },
+      now: 10000,
+    })
+
+    expect(first.nextRetryAt).toBe(11000)
+    expect(second.nextRetryAt).toBe(12000)
+    expect(first.status).toBe('retry_scheduled')
+  })
+
+  it('does not retry permanent failures', () => {
+    const result = getNotificationRetryState({
+      attempts: 0,
+      error: { code: 'permission-denied' },
+    })
+
+    expect(result.status).toBe('failed')
+    expect(result.nextRetryAt).toBeNull()
+  })
+
+  it('stops retrying after the maximum attempts', () => {
+    const result = getNotificationRetryState({
+      attempts: NOTIFICATION_MAX_ATTEMPTS - 1,
+      error: { code: 'unavailable' },
+    })
+
+    expect(result.status).toBe('exhausted')
+    expect(result.attempts).toBe(NOTIFICATION_MAX_ATTEMPTS)
   })
 })
