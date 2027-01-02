@@ -1,8 +1,10 @@
 ﻿import { describe, expect, it } from 'vitest'
 import {
+  SLA_BREACH_BONUS_POINTS,
   getComplaintWorkloadPoints,
   getDepartmentRecommendation,
   getDepartmentWorkload,
+  getWorkloadSummary,
 } from './departmentWorkload'
 
 const NOW = new Date('2026-12-08T12:00:00Z').getTime()
@@ -101,5 +103,143 @@ describe('getResourceAllocationRecommendations', () => {
       [{ department: 'Roads', ward: 'Ward 1', status: 'Resolved' }],
       [{ department: 'Roads', available: 5 }]
     )).toEqual([])
+  })
+})
+
+describe('validateWorkerAssignmentEligibility', () => {
+  it('accepts an eligible worker', async () => {
+    const { validateWorkerAssignmentEligibility } = await import('./departmentWorkload')
+
+    expect(validateWorkerAssignmentEligibility({
+      department: 'Roads',
+      active: true,
+      available: true,
+      activeComplaints: 2,
+      maxCapacity: 5,
+    }, 'Roads')).toEqual({
+      eligible: true,
+      reasons: [],
+    })
+  })
+
+  it('rejects department mismatches', async () => {
+    const { validateWorkerAssignmentEligibility } = await import('./departmentWorkload')
+
+    const result = validateWorkerAssignmentEligibility({
+      department: 'Water',
+      active: true,
+    }, 'Roads')
+
+    expect(result.eligible).toBe(false)
+    expect(result.reasons[0].code).toBe('DEPARTMENT_MISMATCH')
+  })
+
+  it('rejects inactive and unavailable workers', async () => {
+    const { validateWorkerAssignmentEligibility } = await import('./departmentWorkload')
+
+    const result = validateWorkerAssignmentEligibility({
+      department: 'Roads',
+      active: false,
+      available: false,
+    }, 'Roads')
+
+    expect(result.reasons.map((reason) => reason.code)).toEqual([
+      'WORKER_INACTIVE',
+      'WORKER_UNAVAILABLE',
+    ])
+  })
+
+  it('enforces configurable workload limits', async () => {
+    const { validateWorkerAssignmentEligibility } = await import('./departmentWorkload')
+
+    const result = validateWorkerAssignmentEligibility({
+      department: 'Roads',
+      activeComplaints: 4,
+    }, 'Roads', { maxWorkload: 4 })
+
+    expect(result.eligible).toBe(false)
+    expect(result.reasons[0].code).toBe('WORKLOAD_LIMIT_REACHED')
+  })
+
+  it('supports existing worker capacity fields', async () => {
+    const { validateWorkerAssignmentEligibility } = await import('./departmentWorkload')
+
+    const result = validateWorkerAssignmentEligibility({
+      department: 'Roads',
+      activeCount: 2,
+      capacity: 5,
+    }, 'Roads')
+
+    expect(result.eligible).toBe(true)
+  })
+
+  it('handles incomplete worker records safely', async () => {
+    const { validateWorkerAssignmentEligibility } = await import('./departmentWorkload')
+
+    expect(validateWorkerAssignmentEligibility(null, 'Roads').eligible).toBe(false)
+
+    const result = validateWorkerAssignmentEligibility({}, 'Roads')
+
+    expect(result.eligible).toBe(false)
+    expect(result.reasons.map((reason) => reason.code)).toContain('MISSING_DEPARTMENT')
+  })
+
+  it('returns structured reasons for multiple eligibility failures', async () => {
+    const { validateWorkerAssignmentEligibility } = await import('./departmentWorkload')
+
+    const result = validateWorkerAssignmentEligibility({
+      department: 'Water',
+      active: false,
+      available: false,
+      activeComplaints: 5,
+    }, 'Roads', { maxWorkload: 5 })
+
+    expect(result.reasons.map((reason) => reason.code)).toEqual([
+      'DEPARTMENT_MISMATCH',
+      'WORKER_INACTIVE',
+      'WORKER_UNAVAILABLE',
+      'WORKLOAD_LIMIT_REACHED',
+    ])
+  })
+})
+
+
+describe('SLA-weighted workload, unassigned telemetry & load-balanced fallback (#837)', () => {
+  it('adds SLA breach bonus points for breached open tickets', () => {
+    const breached = getComplaintWorkloadPoints(
+      { department: 'Public Safety', status: 'Pending', severity: 'High', createdAt: NOW - 200 * 3600000 },
+      NOW,
+      { includeSlaBreach: true }
+    )
+    expect(breached.isSlaBreached).toBe(true)
+    expect(breached.breachPoints).toBe(SLA_BREACH_BONUS_POINTS)
+    expect(breached.totalPoints).toBe(3 + 3 + SLA_BREACH_BONUS_POINTS)
+  })
+
+  it('tracks unassigned open tickets and breached counts in getWorkloadSummary', () => {
+    const summary = getWorkloadSummary([
+      { department: '', status: 'Pending', createdAt: NOW - 10 * 3600000 },
+      { department: 'Public Safety', status: 'Pending', severity: 'High', createdAt: NOW - 200 * 3600000 },
+      { department: 'Roads', status: 'Resolved', createdAt: NOW - 200 * 3600000 },
+    ], { nowMs: NOW })
+
+    expect(summary.totalOpenCount).toBe(2)
+    expect(summary.unassignedCount).toBe(1)
+    expect(summary.breachedCount).toBe(1)
+    expect(summary.departments).toHaveLength(1)
+  })
+
+  it('suggests alternativeDepartment and loadRatio when primary department is over capacity', () => {
+    const rec = getDepartmentRecommendation(
+      'Potholes & Road Damage',
+      [
+        { department: 'Roads', count: 25, workloadScore: 80, isOverCapacity: true },
+        { department: 'Sanitation', count: 4, workloadScore: 8, isOverCapacity: false },
+      ],
+      20
+    )
+    expect(rec.isOverCapacity).toBe(true)
+    expect(rec.loadRatio).toBe(1.25)
+    expect(rec.alternativeDepartment).toBe('Sanitation')
   })
 })

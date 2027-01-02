@@ -263,3 +263,23 @@ describe('Complaint SLA Lifecycle Operations (Issue #282)', () => {
     })
   })
 })
+
+describe('Issue #927 escalation stage ordering', () => {
+  it('blocks escalation when a prerequisite stage is missing', async () => {
+    testState.complaints['c-stage'] = {
+      id: 'c-stage',
+      status: 'In Progress',
+      slaEscalations: {},
+    }
+
+    const result = await recordSlaEscalation('c-stage', {
+      thresholdKey: 'tier_1_0',
+      threshold: 1,
+      requiredPreviousStages: ['tier_0_8'],
+    })
+
+    expect(result.skipped).toBe(true)
+    expect(result.reason).toBe('previous_stage_required')
+    expect(result.missingStages).toEqual(['tier_0_8'])
+  })
+})

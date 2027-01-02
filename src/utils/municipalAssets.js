@@ -99,3 +99,91 @@ export function summarizeAssetLifecycle(asset = {}) {
     needsAttention: ['Poor', 'Critical'].includes(asset.condition) || linkedComplaints.length >= 3,
   }
 }
+
+const INSPECTION_SNAPSHOT_FIELDS = [
+  'assetId',
+  'condition',
+  'maintenanceStatus',
+  'status',
+]
+
+export function normalizeInspectionSnapshot(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
+    return null
+  }
+
+  return Object.fromEntries(
+    INSPECTION_SNAPSHOT_FIELDS.map((field) => {
+      const value = snapshot[field]
+      return [
+        field,
+        typeof value === 'string' ? value.trim().toLowerCase() : value ?? null,
+      ]
+    })
+  )
+}
+
+export function compareInspectionSnapshots(previous, current) {
+  const before = normalizeInspectionSnapshot(previous)
+  const after = normalizeInspectionSnapshot(current)
+
+  if (!before || !after) return []
+
+  return INSPECTION_SNAPSHOT_FIELDS.reduce((changes, field) => {
+    if (before[field] !== after[field]) {
+      changes.push({
+        field,
+        previousValue: before[field],
+        currentValue: after[field],
+      })
+    }
+
+    return changes
+  }, [])
+}
+
+// Validates resource availability and prevents overlapping reservations.
+export function validateResourceReservation(
+  resource = {},
+  reservation = {},
+  existingReservations = []
+) {
+  if (!resource || resource.status !== 'Active') {
+    return { valid: false, error: 'Resource is unavailable.' }
+  }
+
+  if (
+    resource.department &&
+    reservation.department &&
+    resource.department !== reservation.department
+  ) {
+    return { valid: false, error: 'Resource belongs to another department.' }
+  }
+
+  const start = new Date(reservation.startAt).getTime()
+  const end = new Date(reservation.endAt).getTime()
+
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end) {
+    return { valid: false, error: 'A valid reservation time range is required.' }
+  }
+
+  const conflict = existingReservations.some((item) => {
+    if (['Cancelled', 'Completed'].includes(item.status)) return false
+
+    const existingStart = new Date(item.startAt).getTime()
+    const existingEnd = new Date(item.endAt).getTime()
+
+    return (
+      Number.isFinite(existingStart) &&
+      Number.isFinite(existingEnd) &&
+      start < existingEnd &&
+      end > existingStart
+    )
+  })
+
+  if (conflict) {
+    return { valid: false, error: 'Resource already has an overlapping reservation.' }
+  }
+
+  return { valid: true }
+}

@@ -116,6 +116,7 @@ export async function stageComplaint(transaction, issueRef, complaint, session, 
     complaintId,
     ...(idempotencyKey ? { version: 1, appliedIdempotencyKeys: [idempotencyKey] } : {}),
     ...(complaint.localReceiptId ? { localReceiptId: complaint.localReceiptId } : {}),
+    ...(complaint.assetCode ? { assetCode: complaint.assetCode } : {}),
     title: complaint.title,
     description: complaint.description,
     originalTitle: complaint.title,
@@ -142,6 +143,13 @@ export async function stageComplaint(transaction, issueRef, complaint, session, 
     aiTriage: complaint.aiTriage || null,
     reportedBy: userId,
     ...evidence,
+    textSimilarityFlag: Boolean(complaint.textSimilarityFlag),
+    ...(complaint.textSimilarityScore !== undefined
+      ? { textSimilarityScore: complaint.textSimilarityScore }
+      : {}),
+    ...(complaint.textSimilarityMatchId
+      ? { textSimilarityMatchId: complaint.textSimilarityMatchId }
+      : {}),
     endorsedBy: [],
     endorsementCount: 0,
     upvotesCount: 0,

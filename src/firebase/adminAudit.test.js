@@ -1,59 +1,109 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-
-const mocks = vi.hoisted(() => ({
-  addDoc: vi.fn(),
-  onSnapshot: vi.fn(),
-}))
-
-vi.mock('firebase/firestore', () => ({
-  addDoc: mocks.addDoc,
-  collection: vi.fn((_db, ...segs) => segs.join('/')),
-  onSnapshot: mocks.onSnapshot,
-  serverTimestamp: vi.fn(() => 'SERVER_TS'),
-}))
-
-vi.mock('./services', () => ({ db: {} }))
-
+import { addDoc, collection, onSnapshot, serverTimestamp } from 'firebase/firestore'
+import { db } from './services'
 import { logAdminAudit, subscribeToAdminAudit } from './adminAudit'
 
-describe('adminAudit input validation and payload integrity (Issue #961)', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    mocks.addDoc.mockResolvedValue({ id: 'aud-1' })
-  })
+vi.mock('./services', () => ({ db: {} }))
+vi.mock('firebase/firestore', () => ({
+  addDoc: vi.fn(),
+  collection: vi.fn(),
+  onSnapshot: vi.fn(),
+  serverTimestamp: vi.fn(),
+}))
 
-  it('rejects missing complaintId, actorId, or actionType without calling addDoc', async () => {
-    await expect(logAdminAudit({ complaintId: '', actorId: 'a1', actionType: 'status' })).rejects.toThrow()
-    await expect(logAdminAudit({ complaintId: 'c1', actorId: '', actionType: 'status' })).rejects.toThrow()
-    await expect(logAdminAudit({ complaintId: 'c1', actorId: 'a1', actionType: '' })).rejects.toThrow()
-    expect(mocks.addDoc).not.toHaveBeenCalled()
-  })
+const audit = { complaintId: 'issue-42', actorId: 'admin-7', actionType: 'status_change' }
+const auditRef = { path: 'issues/issue-42/adminAudit' }
+const timestamp = Symbol('server timestamp')
 
-  it('logs valid audit payload with actorRole=admin and handles missing complaintId in subscribe', async () => {
-    await logAdminAudit({
-      complaintId: 'c-1',
-      actorId: 'adm-1',
-      actionType: 'status_change',
-      previousValue: 'Pending',
-      newValue: 'Resolved',
-      remarks: 'Verified',
+beforeEach(() => {
+  collection.mockReturnValue(auditRef)
+  serverTimestamp.mockReturnValue(timestamp)
+})
+
+describe('logAdminAudit', () => {
+  it('writes admin details and defaults to the complaint audit collection', async () => {
+    const saved = { id: 'entry-1' }
+    addDoc.mockResolvedValueOnce(saved)
+
+    await expect(logAdminAudit(audit)).resolves.toBe(saved)
+
+    expect(collection).toHaveBeenCalledWith(db, 'issues', audit.complaintId, 'adminAudit')
+    expect(serverTimestamp).toHaveBeenCalledOnce()
+    expect(addDoc).toHaveBeenCalledOnce()
+    expect(addDoc).toHaveBeenCalledWith(auditRef, {
+      ...audit,
+      actorRole: 'admin',
+      previousValue: null,
+      newValue: null,
+      remarks: '',
+      timestamp,
     })
+  })
 
-    expect(mocks.addDoc).toHaveBeenCalledWith(
-      'issues/c-1/adminAudit',
-      expect.objectContaining({
-        complaintId: 'c-1',
-        actorId: 'adm-1',
-        actorRole: 'admin',
-        actionType: 'status_change',
-        previousValue: 'Pending',
-        newValue: 'Resolved',
-        remarks: 'Verified',
-      })
-    )
+  it('preserves supplied values and remarks', async () => {
+    const entry = { ...audit, previousValue: 'Pending', newValue: 'Resolved', remarks: 'Verified on site' }
+    await logAdminAudit(entry)
+    expect(addDoc).toHaveBeenCalledWith(auditRef, { ...entry, actorRole: 'admin', timestamp })
+  })
 
-    const unsub = subscribeToAdminAudit('', vi.fn(), vi.fn())
-    expect(typeof unsub).toBe('function')
-    expect(mocks.onSnapshot).not.toHaveBeenCalled()
+  it.each(['complaintId', 'actorId', 'actionType'])('rejects a missing %s before writing', async field => {
+    const entry = { ...audit }
+    delete entry[field]
+    await expect(logAdminAudit(entry)).rejects.toThrow('Complaint ID, administrator ID and action type are required')
+    expect(addDoc).not.toHaveBeenCalled()
+  })
+
+  it('propagates the original Firestore write error', async () => {
+    const error = new Error('Permission denied')
+    addDoc.mockRejectedValueOnce(error)
+    await expect(logAdminAudit(audit)).rejects.toBe(error)
+  })
+})
+
+describe('subscribeToAdminAudit', () => {
+  it('emits newest entries first with document IDs and clears them on an empty update', () => {
+    const onChange = vi.fn()
+    subscribeToAdminAudit(audit.complaintId, onChange, vi.fn())
+    expect(collection).toHaveBeenCalledWith(db, 'issues', audit.complaintId, 'adminAudit')
+    const [ref, emit] = onSnapshot.mock.calls[0]
+    expect(ref).toBe(auditRef)
+
+    const older = { timestamp: new Date(1000), remarks: 'Assigned' }
+    const newer = { timestamp: { toMillis: () => 2000 }, remarks: 'Resolved' }
+    emit({ docs: [
+      { id: 'legacy', data: () => ({ remarks: 'Undated' }) },
+      { id: 'a', data: () => older },
+      { id: 'b', data: () => newer },
+    ] })
+    expect(onChange).toHaveBeenNthCalledWith(1, [
+      { id: 'b', ...newer },
+      { id: 'a', ...older },
+      { id: 'legacy', remarks: 'Undated' },
+    ])
+
+    emit({ docs: [] })
+    expect(onChange).toHaveBeenNthCalledWith(2, [])
+  })
+
+  it('forwards listener failures to onError and unsubscribes on cleanup', () => {
+    const unsubscribe = vi.fn()
+    onSnapshot.mockReturnValueOnce(unsubscribe)
+    const onChange = vi.fn()
+    const onError = vi.fn()
+    const cleanup = subscribeToAdminAudit(audit.complaintId, onChange, onError)
+    const error = new Error('Listener failed')
+    onSnapshot.mock.calls[0][2](error)
+
+    expect(onError).toHaveBeenCalledWith(error)
+    expect(onChange).not.toHaveBeenCalled()
+    expect(unsubscribe).not.toHaveBeenCalled()
+    cleanup()
+    expect(unsubscribe).toHaveBeenCalledOnce()
+  })
+
+  it('returns safe cleanup without starting a listener when the complaint ID is missing', () => {
+    const cleanup = subscribeToAdminAudit(undefined, vi.fn(), vi.fn())
+    expect(() => cleanup()).not.toThrow()
+    expect(onSnapshot).not.toHaveBeenCalled()
   })
 })

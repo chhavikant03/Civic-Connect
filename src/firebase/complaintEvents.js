@@ -342,6 +342,55 @@ export async function verifyAuditChain(events = [], complaintOrHeadHash = null) 
   }
 }
 
+/**
+ * Reconstructs complaint status from historical lifecycle events.
+ * Reports invalid transitions and missing sequence numbers.
+ */
+export function replayComplaintLifecycle(events = [], currentComplaint = {}) {
+  const ordered = [...(Array.isArray(events) ? events : [])].sort((a, b) => {
+    if (Number.isInteger(a?.sequence) && Number.isInteger(b?.sequence)) {
+      return a.sequence - b.sequence
+    }
+    return (a?.timestamp?.seconds || 0) - (b?.timestamp?.seconds || 0)
+  })
+
+  let reconstructedStatus = null
+  const errors = []
+
+  ordered.forEach((event, index) => {
+    if (Number.isInteger(event.sequence) && event.sequence !== index + 1) {
+      errors.push(`Missing or invalid event sequence at position ${index + 1}`)
+    }
+
+    if (
+      reconstructedStatus !== null &&
+      event.previousStatus !== reconstructedStatus
+    ) {
+      errors.push(`Invalid transition at event ${index + 1}`)
+    }
+
+    if (event.newStatus) {
+      reconstructedStatus = event.newStatus
+    }
+  })
+
+  const currentStatus = currentComplaint?.status || null
+
+  if (currentStatus !== reconstructedStatus) {
+    errors.push(
+      `Current status mismatch: expected ${reconstructedStatus}, found ${currentStatus}`
+    )
+  }
+
+  return {
+    reconstructedStatus,
+    currentStatus,
+    matches: errors.length === 0,
+    eventCount: ordered.length,
+    errors,
+  }
+}
+
 export function buildAuditIntegrityProof(complaint = null, events = [], verification = null) {
   return {
     complaintId: complaint?.complaintId || complaint?.id || null,
