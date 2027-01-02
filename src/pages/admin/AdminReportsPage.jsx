@@ -15,6 +15,7 @@ import {
   Scale,
 } from 'lucide-react'
 import { reviewOmbudsmanAppeal } from '@/firebase/appeals'
+import { getHighRiskDarkZoneTicketIds } from '@/utils/darkZoneDetector'
 import { doc, getDoc } from 'firebase/firestore'
 import toast from 'react-hot-toast'
 import { db } from '@/firebase/services'
@@ -1131,6 +1132,15 @@ export function AdminReportsPage() {
                           className="text-[10px] font-bold whitespace-nowrap"
                         >
                           Similar Text Alert
+                        </Badge>
+                      )}
+                      {getHighRiskDarkZoneTicketIds(complaints, 150).has(complaint.id) && (
+                        <Badge
+                          variant="destructive"
+                          className="text-[10px] font-bold whitespace-nowrap"
+                          data-testid="high-risk-unlit-corridor-badge"
+                        >
+                          High-Risk Unlit Corridor
                         </Badge>
                       )}
                       <SlaBadge
