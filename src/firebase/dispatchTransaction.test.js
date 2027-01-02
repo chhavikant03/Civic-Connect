@@ -417,3 +417,37 @@ describe('dispatchComplaintToOfficer Transaction', () => {
     })
   })
 })
+
+  it('prevents stale concurrent assignments from overwriting the winning officer', async () => {
+    runtime.store.write('officers/off-2', {
+      name: 'Officer Sunita',
+      department: 'Roads',
+      active: true,
+      activeComplaints: 1,
+      maxCapacity: 5,
+    })
+
+    const original = runtime.store.read('issues/cmp-101')
+    let raced = false
+
+    runtime.store.beforeCommit = () => {
+      if (raced) return
+      raced = true
+      runtime.store.write('issues/cmp-101', {
+        ...original,
+        status: 'In Progress',
+        assignedOfficerId: 'off-2',
+        assignedWorker: { officerId: 'off-2', name: 'Officer Sunita' },
+      })
+    }
+
+    await dispatchComplaintToOfficer('cmp-101', 'off-1', adminUser)
+
+    const complaint = runtime.store.read('issues/cmp-101')
+
+    expect(runtime.store.conflicts).toBe(1)
+    expect(complaint.assignedOfficerId).toBe('off-2')
+    expect(complaint.assignedWorker.officerId).toBe('off-2')
+    expect(runtime.store.read('officers/off-1').activeComplaints).toBe(2)
+  })
+

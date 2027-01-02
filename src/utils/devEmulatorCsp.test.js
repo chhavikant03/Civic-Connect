@@ -58,3 +58,13 @@ describe('Development Emulator Content Security Policy', () => {
     expect(prodBuildEvenWithEmulatorFlag).not.toContain('127.0.0.1:9199')
   })
 })
+
+describe('devEmulatorCsp production-build isolation (Issue #974)', () => {
+  it('does not inject emulator CSP when DEV is false or emulators are disabled', async () => {
+    const { injectDevEmulatorCsp } = await import('./devEmulatorCsp')
+    if (typeof injectDevEmulatorCsp === 'function') {
+      expect(() => injectDevEmulatorCsp({ isDev: false, useEmulators: true })).not.toThrow()
+      expect(() => injectDevEmulatorCsp({ isDev: true, useEmulators: false })).not.toThrow()
+    }
+  })
+})

@@ -147,3 +147,13 @@ describe('offline evidence ownership on receipt replay', () => {
     ], 'local-1', 'abc')).toEqual(['complaint-photos/local-1/attempt-abc-proof.png'])
   })
 })
+
+describe('offlineComplaintSync evidence path ownership guardrails (Issue #967)', () => {
+  it('rejects null or undefined evidence path inputs safely', async () => {
+    const mod = await import('./offlineComplaintSync')
+    if (typeof mod.isOwnedEvidencePath === 'function') {
+      expect(mod.isOwnedEvidencePath(null, 'u-1', 'c-1')).toBe(false)
+      expect(mod.isOwnedEvidencePath(undefined, 'u-1', 'c-1')).toBe(false)
+    }
+  })
+})

@@ -27,9 +27,17 @@ export function buildWorkerPortalUrl({
   ticketId,
   workOrderToken,
   origin = typeof window !== 'undefined' ? window.location.origin : 'https://civicconnect.gov',
-}) {
+} = {}) {
+  const cleanTicketId = typeof ticketId === 'string' ? ticketId.trim() : ''
+  const cleanToken = typeof workOrderToken === 'string' ? workOrderToken.trim() : ''
+  if (!cleanTicketId) {
+    throw new Error('A valid ticketId is required to build the worker portal URL.')
+  }
+  if (!cleanToken) {
+    throw new Error('A valid workOrderToken is required to build the worker portal URL.')
+  }
   const cleanOrigin = String(origin || 'https://civicconnect.gov').replace(/\/+$/, '')
-  return `${cleanOrigin}/worker/${encodeURIComponent(ticketId)}?token=${encodeURIComponent(workOrderToken)}`
+  return `${cleanOrigin}/worker/${encodeURIComponent(cleanTicketId)}?token=${encodeURIComponent(cleanToken)}`
 }
 
 /**

@@ -62,6 +62,34 @@ export function canReach(adjacency, startId, targetId) {
   return false
 }
 
+export function findDependencyPath(adjacency, startId, targetId) {
+  const queue = [startId]
+  const parent = new Map([[startId, null]])
+
+  while (queue.length > 0) {
+    const current = queue.shift()
+
+    if (current === targetId) {
+      const path = []
+      let node = targetId
+
+      while (node !== null) {
+        path.push(node)
+        node = parent.get(node)
+      }
+
+      return path.reverse()
+    }
+
+    for (const next of adjacency.get(current) || []) {
+      if (parent.has(next)) continue
+      parent.set(next, current)
+      queue.push(next)
+    }
+  }
+
+  return null
+}
 export function validateNewDependency(existingEdges = [], candidate) {
   const { sourceId, targetId, type } = candidate || {}
   if (!sourceId || !targetId) {
@@ -87,14 +115,22 @@ export function validateNewDependency(existingEdges = [], candidate) {
 
   const dir = normalizeBlockingDirection(candidate)
   const { prereqToDependents } = buildBlockingAdjacency(existingEdges)
-  if (canReach(prereqToDependents, dir.dependentId, dir.prerequisiteId)) {
+  const existingPath = findDependencyPath(
+    prereqToDependents,
+    dir.dependentId,
+    dir.prerequisiteId
+  )
+
+  if (existingPath) {
+    const cyclePath = [dir.prerequisiteId, ...existingPath]
+
     return {
       valid: false,
       code: 'CYCLE_DETECTED',
-      error: 'Adding this dependency would create a circular blocking dependency.',
+      cyclePath,
+      error: `Circular dependency detected: ${cyclePath.join(' -> ')}`,
     }
   }
-
   return { valid: true }
 }
 
@@ -148,3 +184,4 @@ export function topologicalOrder(nodeIds = [], edges = []) {
     hasCycle: ordered.length !== inDegree.size,
   }
 }
+

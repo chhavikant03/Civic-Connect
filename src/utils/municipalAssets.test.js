@@ -110,3 +110,44 @@ describe('municipal asset inspection snapshot comparison (Issue #864)', () => {
     expect(compareInspectionSnapshots(null, {})).toEqual([])
   })
 })
+
+describe('validateResourceReservation', () => {
+  const resource = { status: 'Active', department: 'Roads' }
+  const reservation = {
+    department: 'Roads',
+    startAt: '2027-01-05T09:00:00Z',
+    endAt: '2027-01-05T11:00:00Z',
+  }
+
+  it('allows an available resource reservation', () => {
+    expect(validateResourceReservation(resource, reservation, []).valid).toBe(true)
+  })
+
+  it('rejects unavailable resources', () => {
+    expect(
+      validateResourceReservation({ ...resource, status: 'Out of Service' }, reservation).valid
+    ).toBe(false)
+  })
+
+  it('rejects overlapping reservations', () => {
+    const existing = [{
+      startAt: '2027-01-05T10:00:00Z',
+      endAt: '2027-01-05T12:00:00Z',
+      status: 'Reserved',
+    }]
+
+    expect(validateResourceReservation(resource, reservation, existing).valid).toBe(false)
+  })
+
+  it('ignores cancelled reservations', () => {
+    const existing = [{
+      startAt: '2027-01-05T10:00:00Z',
+      endAt: '2027-01-05T12:00:00Z',
+      status: 'Cancelled',
+    }]
+
+    expect(validateResourceReservation(resource, reservation, existing).valid).toBe(true)
+  })
+})
+
+import { validateResourceReservation } from './municipalAssets'

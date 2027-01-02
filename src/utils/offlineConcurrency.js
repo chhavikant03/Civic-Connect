@@ -8,7 +8,6 @@ export function generateIdempotencyKey(localId, operationType = 'create') {
   const normalizedOp = String(operationType || 'create').trim().toLowerCase()
   const input = `${normalizedId}:${normalizedOp}`
 
-  // Deterministic FNV-1a 64-bit-equivalent hex pair for synchronous key generation
   let h1 = 0x811c9dc5
   let h2 = 0x9e3779b9
   for (let i = 0; i < input.length; i += 1) {
@@ -30,9 +29,20 @@ export function normalizeExpectedVersion(value, fallback = 1) {
   return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : fallback
 }
 
-export function assertExpectedVersion(serverDoc, expectedVersion) {
+export function detectFieldConflicts(baseDocument, localMutation = {}, serverDocument = {}) {
+  if (!baseDocument) return []
+
+  return Object.keys(localMutation).filter((field) => (
+    !Object.is(localMutation[field], baseDocument[field]) &&
+    !Object.is(serverDocument[field], baseDocument[field]) &&
+    !Object.is(localMutation[field], serverDocument[field])
+  ))
+}
+
+export function assertExpectedVersion(serverDoc, expectedVersion, baseDocument = null, mutation = {}) {
   const serverVersion = Number(serverDoc?.version ?? 1)
   const targetVersion = normalizeExpectedVersion(expectedVersion)
+
   if (serverVersion !== targetVersion) {
     const err = new Error(
       `Version conflict: expected v${targetVersion}, but server is at v${serverVersion}.`
@@ -41,6 +51,7 @@ export function assertExpectedVersion(serverDoc, expectedVersion) {
     err.expectedVersion = targetVersion
     err.serverVersion = serverVersion
     err.serverSnapshot = serverDoc ? { ...serverDoc } : null
+    err.conflictingFields = detectFieldConflicts(baseDocument, mutation, serverDoc)
     throw err
   }
 }
@@ -48,7 +59,7 @@ export function assertExpectedVersion(serverDoc, expectedVersion) {
 export function applyOptimisticMutation(
   serverDoc,
   mutation = {},
-  { expectedVersion = 1, idempotencyKey = null } = {}
+  { expectedVersion = 1, idempotencyKey = null, baseDocument = null } = {}
 ) {
   const existingKeys = Array.isArray(serverDoc?.appliedIdempotencyKeys)
     ? serverDoc.appliedIdempotencyKeys
@@ -62,7 +73,7 @@ export function applyOptimisticMutation(
     }
   }
 
-  assertExpectedVersion(serverDoc, expectedVersion)
+  assertExpectedVersion(serverDoc, expectedVersion, baseDocument, mutation)
 
   const currentVersion = Number(serverDoc?.version ?? 1)
   const nextKeys = idempotencyKey

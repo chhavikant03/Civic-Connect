@@ -84,3 +84,41 @@ describe('offlineConcurrency OCC & idempotency (Issue #366)', () => {
     }
   })
 })
+
+describe('offline field conflict detection (Issue #926)', () => {
+  it('identifies fields changed independently by both offline and server versions', () => {
+    const baseDocument = {
+      title: 'Old title',
+      description: 'Old description',
+    }
+
+    const serverDocument = {
+      title: 'Server title',
+      description: 'Old description',
+      version: 2,
+    }
+
+    expect(() => applyOptimisticMutation(
+      serverDocument,
+      {
+        title: 'Offline title',
+        description: 'Offline description',
+      },
+      {
+        expectedVersion: 1,
+        baseDocument,
+      }
+    )).toThrowError(/Version conflict/)
+
+    try {
+      applyOptimisticMutation(
+        serverDocument,
+        { title: 'Offline title', description: 'Offline description' },
+        { expectedVersion: 1, baseDocument }
+      )
+    } catch (err) {
+      expect(err.conflictingFields).toEqual(['title'])
+      expect(err.serverSnapshot).toEqual(serverDocument)
+    }
+  })
+})
