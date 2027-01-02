@@ -55,6 +55,10 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { SlaBadge } from '@/components/common/SlaBadge'
+import {
+  detectWaterQualityAdvisories,
+  approveWaterQualityBroadcast,
+} from '@/firebase/waterQualityAlerts'
 import { TrustTierBadge } from '@/components/common/TrustTierBadge'
 import { formatCompactSlaCountdown } from '@/config/slaRules'
 import { SlaEscalationBanner } from '@/components/admin/SlaEscalationBanner'
@@ -628,6 +632,44 @@ export function AdminReportsPage() {
         complaints={complaints}
         onShowUrgentTickets={() => setShowUrgentOnly(true)}
       />
+
+      {detectWaterQualityAdvisories(complaints).map((advisory) => (
+        <Card
+          key={advisory.wardId}
+          className="mb-4 border-red-300 dark:border-red-800 bg-red-50/80 dark:bg-red-950/30"
+          data-testid="water-quality-advisory-banner"
+        >
+          <CardContent className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2">
+                <Badge variant="destructive">Water Quality Advisory</Badge>
+                <span className="text-sm font-semibold text-gray-900 dark:text-white">
+                  {advisory.wardName}
+                </span>
+              </div>
+              <p className="text-xs text-gray-700 dark:text-gray-300">
+                {advisory.count} contamination-tagged water reports ({advisory.tags.join(', ')}) in the last 6 hours.
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant="destructive"
+              className="shrink-0"
+              onClick={async () => {
+                try {
+                  await approveWaterQualityBroadcast({ advisory, actorUid: user?.uid })
+                  toast.success(`Water Quality Advisory broadcast for ${advisory.wardName}`)
+                } catch (err) {
+                  toast.error(err?.message || 'Failed to broadcast advisory')
+                }
+              }}
+              data-testid="approve-water-advisory-btn"
+            >
+              Approve &amp; Broadcast Advisory
+            </Button>
+          </CardContent>
+        </Card>
+      ))}
 
       {complaints.some((c) => c.appeal?.status === 'Pending') && (
         <Card className="mb-4 border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/20" data-testid="ombudsman-appeals-queue">

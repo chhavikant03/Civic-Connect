@@ -159,6 +159,7 @@ export function ReportPage() {
   const [savingDraft, setSavingDraft] = useState(false)
 
   const [category, setCategory] = useState('')
+  const [waterQualityTags, setWaterQualityTags] = useState([])
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [sourceLanguage, setSourceLanguage] = useState('auto')
@@ -776,6 +777,7 @@ const remaining = getRemainingCooldown(user?.uid)
         speechLanguage: voiceNote?.speechLanguage || null,
         severity: resolvedPriority,
         priority: resolvedPriority,
+        waterQualityTags: category === 'Water Leakage' ? waterQualityTags : [],
         aiTriage: aiTriageResult ? {
           category: aiTriageResult.category,
           department: aiTriageResult.department,
@@ -1566,6 +1568,47 @@ const remaining = getRemainingCooldown(user?.uid)
                   </motion.div>
                 )}
               </AnimatePresence>
+
+              {category === 'Water Leakage' && (
+                <div className="rounded-lg border border-cyan-200 dark:border-cyan-900/50 bg-cyan-50/60 dark:bg-cyan-950/20 p-3.5 space-y-2" data-testid="water-quality-tags-panel">
+                  <p className="text-sm font-semibold text-gray-900 dark:text-white">
+                    Water Quality &amp; Contamination Tags
+                  </p>
+                  <p className="text-xs text-gray-600 dark:text-gray-400">
+                    Select any observed contamination indicators to help trigger ward-wide water advisories.
+                  </p>
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {[
+                      { id: 'discolored', label: 'Discolored' },
+                      { id: 'foul_odor', label: 'Foul Odor' },
+                      { id: 'low_pressure', label: 'Low Pressure' },
+                      { id: 'sewage_mix', label: 'Sewage Mix' },
+                    ].map((tag) => {
+                      const active = waterQualityTags.includes(tag.id)
+                      return (
+                        <button
+                          key={tag.id}
+                          type="button"
+                          onClick={() =>
+                            setWaterQualityTags((prev) =>
+                              prev.includes(tag.id)
+                                ? prev.filter((t) => t !== tag.id)
+                                : [...prev, tag.id]
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
+                            active
+                              ? 'bg-cyan-600 text-white border-cyan-600'
+                              : 'bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-300 border-gray-300 dark:border-gray-700 hover:bg-cyan-50'
+                          }`}
+                        >
+                          {tag.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="flex flex-col-reverse gap-2 sm:flex-row">
                 <Button
