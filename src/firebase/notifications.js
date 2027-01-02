@@ -288,3 +288,157 @@ export async function setupForegroundNotificationListener(onNotification) {
     }
   })
 }
+
+// Notification delivery recovery helpers.
+export const NOTIFICATION_MAX_ATTEMPTS = 5
+export const NOTIFICATION_RETRY_BASE_DELAY_MS = 1000
+export const NOTIFICATION_RETRY_MAX_DELAY_MS = 60000
+
+const TEMPORARY_NOTIFICATION_ERRORS = new Set([
+  'unavailable',
+  'deadline-exceeded',
+  'internal',
+  'resource-exhausted',
+  'aborted',
+  'network-request-failed',
+  'messaging/server-unavailable',
+  'messaging/internal-error',
+])
+
+const PERMANENT_NOTIFICATION_ERRORS = new Set([
+  'invalid-argument',
+  'permission-denied',
+  'unauthenticated',
+  'not-found',
+  'messaging/invalid-registration-token',
+  'messaging/registration-token-not-registered',
+])
+
+export function classifyNotificationFailure(error) {
+  const code = String(error?.code || '').replace(/^firestore\//, '').toLowerCase()
+
+  if (TEMPORARY_NOTIFICATION_ERRORS.has(code)) return 'temporary'
+  if (PERMANENT_NOTIFICATION_ERRORS.has(code)) return 'permanent'
+
+  const status = Number(error?.status || error?.statusCode)
+  return status >= 500 && status <= 599 ? 'temporary' : 'permanent'
+}
+
+export function getNotificationRetryState({
+  attempts = 0,
+  error,
+  now = Date.now(),
+  maxAttempts = NOTIFICATION_MAX_ATTEMPTS,
+  baseDelayMs = NOTIFICATION_RETRY_BASE_DELAY_MS,
+  maxDelayMs = NOTIFICATION_RETRY_MAX_DELAY_MS,
+} = {}) {
+  const nextAttempt = Math.max(0, Number(attempts) || 0) + 1
+  const failureClass = classifyNotificationFailure(error)
+
+  if (failureClass === 'permanent') {
+    return {
+      attempts: nextAttempt,
+      failureClass,
+      status: 'failed',
+      nextRetryAt: null,
+    }
+  }
+
+  if (nextAttempt >= maxAttempts) {
+    return {
+      attempts: nextAttempt,
+      failureClass,
+      status: 'exhausted',
+      nextRetryAt: null,
+    }
+  }
+
+  const delay = Math.min(
+    baseDelayMs * (2 ** (nextAttempt - 1)),
+    maxDelayMs
+  )
+
+  return {
+    attempts: nextAttempt,
+    failureClass,
+    status: 'retry_scheduled',
+    nextRetryAt: now + delay,
+  }
+}
+
+// Notification delivery recovery helpers.
+export const NOTIFICATION_MAX_ATTEMPTS = 5
+export const NOTIFICATION_RETRY_BASE_DELAY_MS = 1000
+export const NOTIFICATION_RETRY_MAX_DELAY_MS = 60000
+
+const TEMPORARY_NOTIFICATION_ERRORS = new Set([
+  'unavailable',
+  'deadline-exceeded',
+  'internal',
+  'resource-exhausted',
+  'aborted',
+  'network-request-failed',
+  'messaging/server-unavailable',
+  'messaging/internal-error',
+])
+
+const PERMANENT_NOTIFICATION_ERRORS = new Set([
+  'invalid-argument',
+  'permission-denied',
+  'unauthenticated',
+  'not-found',
+  'messaging/invalid-registration-token',
+  'messaging/registration-token-not-registered',
+])
+
+export function classifyNotificationFailure(error) {
+  const code = String(error?.code || '').replace(/^firestore\//, '').toLowerCase()
+
+  if (TEMPORARY_NOTIFICATION_ERRORS.has(code)) return 'temporary'
+  if (PERMANENT_NOTIFICATION_ERRORS.has(code)) return 'permanent'
+
+  const status = Number(error?.status || error?.statusCode)
+  return status >= 500 && status <= 599 ? 'temporary' : 'permanent'
+}
+
+export function getNotificationRetryState({
+  attempts = 0,
+  error,
+  now = Date.now(),
+  maxAttempts = NOTIFICATION_MAX_ATTEMPTS,
+  baseDelayMs = NOTIFICATION_RETRY_BASE_DELAY_MS,
+  maxDelayMs = NOTIFICATION_RETRY_MAX_DELAY_MS,
+} = {}) {
+  const nextAttempt = Math.max(0, Number(attempts) || 0) + 1
+  const failureClass = classifyNotificationFailure(error)
+
+  if (failureClass === 'permanent') {
+    return {
+      attempts: nextAttempt,
+      failureClass,
+      status: 'failed',
+      nextRetryAt: null,
+    }
+  }
+
+  if (nextAttempt >= maxAttempts) {
+    return {
+      attempts: nextAttempt,
+      failureClass,
+      status: 'exhausted',
+      nextRetryAt: null,
+    }
+  }
+
+  const delay = Math.min(
+    baseDelayMs * (2 ** (nextAttempt - 1)),
+    maxDelayMs
+  )
+
+  return {
+    attempts: nextAttempt,
+    failureClass,
+    status: 'retry_scheduled',
+    nextRetryAt: now + delay,
+  }
+}
