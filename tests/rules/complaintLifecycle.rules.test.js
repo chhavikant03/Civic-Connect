@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { assertFails, initializeTestEnvironment } from '@firebase/rules-unit-testing'
+import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing'
 import {
   Timestamp,
   collection,
@@ -203,6 +203,42 @@ describe('Complaint lifecycle against the Firestore rules (Issue #620)', () => {
     const { issue, events } = await readState()
     const ordered = events.sort((a, b) => a.sequence - b.sequence)
     expect(await verifyAuditChain(ordered, issue)).toMatchObject({ status: 'verified', verifiedCount: 4 })
+  })
+
+  it('lets the reporter only append their own dispute to appealHistory (Issue #922)', async () => {
+    const hash = 'b'.repeat(64)
+    const disputeWith = (history) => {
+      const db = asUser(CITIZEN)
+      const record = { reason: 'OTHER', explanation: 'Still dark', disputedBy: CITIZEN.uid }
+      const batch = writeBatch(db)
+      batch.update(doc(db, 'issues', ISSUE), {
+        status: 'Disputed',
+        dispute: record,
+        appealHistory: history(record),
+        disputedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        auditEventCount: 1,
+        auditChainHeadHash: hash,
+      })
+      batch.set(doc(db, 'issues', ISSUE, 'events', hash), {
+        timestamp: serverTimestamp(),
+        actorUid: CITIZEN.uid,
+        action: 'Resolution disputed',
+        previousStatus: 'Pending Verification',
+        newStatus: 'Disputed',
+        remarks: '',
+        sequence: 1,
+        prevHash: GENESIS_AUDIT_HASH,
+        eventHash: hash,
+      })
+      return batch.commit()
+    }
+    const earlier = { appealId: 'old', appealStage: 1 }
+
+    await seed({ ...awaitingReview(), appealHistory: [earlier] })
+    await assertFails(disputeWith((record) => [record]))
+    await assertFails(disputeWith((record) => [{ ...earlier, appealStage: 9 }, record]))
+    await assertSucceeds(disputeWith((record) => [earlier, record]))
   })
 
   it('denies the same actions to the wrong role', async () => {

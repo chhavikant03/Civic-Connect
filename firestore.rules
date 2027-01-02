@@ -514,6 +514,9 @@ service cloud.firestore {
                disputeData.get('reason', '') in allowedReasons &&
                isNonEmptyString(disputeData.get('explanation', ''), 2000) &&
                disputeData.get('disputedBy', '') == request.auth.uid &&
+               // Earlier appeals cannot be edited; only this dispute may be appended.
+               request.resource.data.get('appealHistory', []) ==
+                 resource.data.get('appealHistory', []).concat([disputeData]) &&
                request.resource.data.get('disputedAt', null) == request.time &&
                request.resource.data.get('updatedAt', null) == request.time;
       }

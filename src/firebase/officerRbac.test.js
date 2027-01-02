@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   collection: vi.fn((_, path) => path),
   serverTimestamp: vi.fn(() => 'SERVER_TIMESTAMP'),
   Timestamp: {
+    now: vi.fn(() => 'CLIENT_TIMESTAMP'),
     fromMillis: vi.fn((ms) => ({ toMillis: () => ms })),
   },
 }))
