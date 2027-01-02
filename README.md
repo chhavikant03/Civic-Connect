@@ -324,13 +324,15 @@ An independent architectural review established a security register covering ide
 
 The following findings are highlighted:
 
-| ID | Severity | Finding Summary | Impact | Action Required |
+| ID | Severity | Status | Finding Summary | Current State |
 |---|---|---|---|---|
-| CC-001 | `Critical` | Hardcoded admin credentials embedded in `AuthPage.jsx` | Administrative account takeover | Remove hardcoded email/password |
-| CC-002 | `Critical` | User registration accepts caller-supplied `role` string | Self-elevation to administrator | Enforce roles via Custom Claims |
-| CC-003 | `High` | Missing version-controlled `firestore.rules` in repository | Database access unverified in Git | Commit rules to project root |
-| CC-004 | `High` | Issue created before notification failure triggers error toast | Duplicate ticket submission | Wrap operations in `writeBatch` |
-| CC-005 | `High` | Live snapshot listener overwrites unsaved resolution notes | Loss of uncommitted draft notes | Guard textarea with dirty-state check |
+| CC-001 | `Critical` | Resolved | Hardcoded admin credentials embedded in `AuthPage.jsx` | Uses user-entered credentials; no hardcoded password |
+| CC-002 | `Critical` | Resolved | User registration accepts caller-supplied `role` string | Assigns `citizen` role in `AuthContext.jsx` |
+| CC-003 | `High` | Resolved | Missing version-controlled `firestore.rules` in repository | `firestore.rules` versioned with emulator tests |
+| CC-004 | `High` | Resolved | Issue created before notification failure triggers error toast | Issue, event, and notification written in one transaction |
+| CC-005 | `High` | Resolved | Live snapshot listener overwrites unsaved resolution notes | Preserves draft notes while editor is dirty |
+| CC-006 | `High` | Confirmed | Admin notifications share read state across admins | Per-admin read receipt not yet implemented |
+| CC-011 | `Low` | Confirmed | Profile photo button has no file picker or click handler | Needs upload/picker implementation in `ProfilePage.jsx` |
 
 For complete remediation blueprints, additional findings (CC-001 to CC-011), and test cases, read [Manual 4: Security & Quality](docs/security-quality-and-issues.md).
 
