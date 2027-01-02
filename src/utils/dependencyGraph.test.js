@@ -83,4 +83,22 @@ describe('dependencyGraph cycle detection and self-loop guardrails (Issue #818)'
     expect(prereqToDependents.size).toBe(0)
     expect(canReach(prereqToDependents, 'A', 'B')).toBe(false)
   })
-})
+
+  it('reports the exact path of a nested circular dependency', () => {
+    const existing = [
+      { sourceId: 'A', targetId: 'B', type: DEPENDENCY_TYPES.BLOCKS },
+      { sourceId: 'B', targetId: 'C', type: DEPENDENCY_TYPES.BLOCKS },
+      { sourceId: 'C', targetId: 'D', type: DEPENDENCY_TYPES.BLOCKS },
+    ]
+
+    const result = validateNewDependency(existing, {
+      sourceId: 'D',
+      targetId: 'A',
+      type: DEPENDENCY_TYPES.BLOCKS,
+    })
+
+    expect(result.valid).toBe(false)
+    expect(result.code).toBe('CYCLE_DETECTED')
+    expect(result.cyclePath).toEqual(['D', 'A', 'B', 'C', 'D'])
+  })})
+
