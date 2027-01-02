@@ -159,6 +159,8 @@ export function ReportPage() {
   const [savingDraft, setSavingDraft] = useState(false)
 
   const [category, setCategory] = useState('')
+  const [isAccessibilityBarrier, setIsAccessibilityBarrier] = useState(false)
+  const [barrierType, setBarrierType] = useState('Blocked Sidewalk')
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [sourceLanguage, setSourceLanguage] = useState('auto')
@@ -776,6 +778,9 @@ const remaining = getRemainingCooldown(user?.uid)
         speechLanguage: voiceNote?.speechLanguage || null,
         severity: resolvedPriority,
         priority: resolvedPriority,
+        isAccessibilityBarrier,
+        barrierType: isAccessibilityBarrier ? barrierType : null,
+        ...(isAccessibilityBarrier ? { department: 'Roads/Accessibility' } : {}),
         aiTriage: aiTriageResult ? {
           category: aiTriageResult.category,
           department: aiTriageResult.department,
@@ -1566,6 +1571,52 @@ const remaining = getRemainingCooldown(user?.uid)
                   </motion.div>
                 )}
               </AnimatePresence>
+
+              <div className="rounded-lg border border-sky-200 dark:border-sky-900/50 bg-sky-50/60 dark:bg-sky-950/20 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-semibold text-gray-900 dark:text-white">
+                      Accessibility Barrier Mode
+                    </p>
+                    <p className="text-xs text-gray-600 dark:text-gray-400">
+                      Flag wheelchair or mobility barriers for fast-track routing to the Roads/Accessibility desk.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={isAccessibilityBarrier ? 'default' : 'outline'}
+                    onClick={() => {
+                      const next = !isAccessibilityBarrier
+                      setIsAccessibilityBarrier(next)
+                      if (next && !category) {
+                        setCategory('Potholes & Road Damage')
+                      }
+                    }}
+                    data-testid="accessibility-barrier-toggle"
+                  >
+                    {isAccessibilityBarrier ? 'Accessibility: ON' : 'Accessibility Barrier'}
+                  </Button>
+                </div>
+                {isAccessibilityBarrier && (
+                  <div className="flex flex-wrap gap-2 pt-1" data-testid="barrier-type-tags">
+                    {['Blocked Sidewalk', 'Broken Ramp', 'Missing Tactile Paving'].map((type) => (
+                      <button
+                        key={type}
+                        type="button"
+                        onClick={() => setBarrierType(type)}
+                        className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
+                          barrierType === type
+                            ? 'bg-sky-600 text-white border-sky-600'
+                            : 'bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-300 border-gray-300 dark:border-gray-700 hover:bg-sky-50'
+                        }`}
+                      >
+                        {type}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               <div className="flex flex-col-reverse gap-2 sm:flex-row">
                 <Button
