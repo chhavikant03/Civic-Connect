@@ -1100,7 +1100,7 @@ export async function resumeComplaintSla(
  */
 export async function recordSlaEscalation(
   complaintId,
-  { thresholdKey, threshold, policyVersion } = {},
+  { thresholdKey, threshold, policyVersion, requiredPreviousStages = [] } = {},
   adminUser = { uid: 'system', role: 'admin' },
   options = {}
 ) {
@@ -1117,6 +1117,18 @@ export async function recordSlaEscalation(
 
     const existing = complaint.slaEscalations || {}
     const effectivePolicyVersion = policyVersion || DEFAULT_SLA_POLICY_VERSION
+
+    // Enforce configured escalation stage order.
+    const missingStages = requiredPreviousStages.filter(
+      (key) => existing[key]?.policyVersion !== effectivePolicyVersion
+    )
+    if (missingStages.length > 0) {
+      return {
+        skipped: true,
+        reason: 'previous_stage_required',
+        missingStages,
+      }
+    }
     // Idempotent: create at most one escalation per threshold and policy version
     if (existing[thresholdKey]?.policyVersion === effectivePolicyVersion) {
       return { skipped: true, reason: 'already_escalated' }
