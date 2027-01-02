@@ -7,6 +7,7 @@ import {
   Marker,
   Popup,
   Polygon,
+  Polyline,
   Circle,
   Tooltip,
   useMap,
@@ -32,6 +33,7 @@ import { Badge } from '@/components/ui/badge'
 import { DepartmentCrest, CategoryAvatar } from '@/components/common/DepartmentCrest'
 import { Button } from '@/components/ui/button'
 import { parseCoordinates, isPointInBroadcastGeofence } from '@/utils/geo'
+import { detectDarkZones, isNightOrEveningHours } from '@/utils/darkZoneDetector'
 import { listenToActiveEmergencyBroadcast } from '@/firebase/emergencyBroadcasts'
 import { showNativeNotification } from '@/firebase/notifications'
 import {
@@ -672,6 +674,38 @@ export function ComplaintsMap({
 
           <MapController points={validFilteredPoints} onZoomChange={setCurrentZoom} />
           <ComplaintHeatmapLayer points={heatmapPoints} enabled={heatmapEnabled} />
+
+          {/* Dark Zone Warning Overlay during evening/night hours */}
+          {isNightOrEveningHours() &&
+            detectDarkZones(complaints, 150).map((zone) => (
+              <span key={zone.id}>
+                <Circle
+                  center={[zone.center.lat, zone.center.lng]}
+                  radius={zone.radiusMeters}
+                  pathOptions={{
+                    color: '#f59e0b',
+                    fillColor: '#1e1b4b',
+                    fillOpacity: 0.35,
+                    weight: 2.5,
+                    dashArray: '6 4',
+                  }}
+                >
+                  <Tooltip sticky>
+                    Dark Zone Warning: {zone.tickets.length} unlit/power outage reports within 150m
+                  </Tooltip>
+                </Circle>
+                {zone.positions.length >= 2 && (
+                  <Polyline
+                    positions={zone.positions}
+                    pathOptions={{
+                      color: '#fbbf24',
+                      weight: 3,
+                      dashArray: '4 6',
+                    }}
+                  />
+                )}
+              </span>
+            ))}
 
           {/* Active Geofenced Municipal Alert Overlay */}
           {activeBroadcast && (
