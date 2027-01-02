@@ -128,7 +128,7 @@ flowchart TB
     Router --> WireProtocol
     WireProtocol <-->|Session Tokens & Claims| AuthCore
     WireProtocol <-->|onSnapshot Listeners & Mutations| FirestoreDB
-    WireProtocol -.->|Unused Object Store| StorageBucket
+    WireProtocol <-->|Storage Rules & Assets| StorageBucket
 
     style ClientZone fill:#0f172a,stroke:#38bdf8,stroke-width:2px,color:#fff
     style Boundary fill:#1e293b,stroke:#64748b,stroke-width:1px,color:#94a3b8
@@ -303,6 +303,12 @@ http://localhost:5173
 | `npm run dev` | Start the development server |
 | `npm run lint` | Check code using the project's linter |
 | `npm run build` | Build the application for production |
+| `npm test` | Run unit tests with Vitest |
+| `npm run test:rules` | Run Firestore security rules tests with the emulator |
+| `npm run test:security` | Run Firestore and Storage rules test suites |
+| `npm run functions:build` | Build TypeScript Cloud Functions in `functions/` |
+| `npm run emulators:start` | Start local Firebase emulators (`demo-civic-connect`) |
+| `npm run emulators:seed` | Seed local Firebase emulators with sample data |
 
 ### Having Trouble?
 
@@ -328,7 +334,7 @@ The following findings are highlighted:
 |---|---|---|---|---|
 | CC-001 | `Critical` | Hardcoded admin credentials embedded in `AuthPage.jsx` | Administrative account takeover | Remove hardcoded email/password |
 | CC-002 | `Critical` | User registration accepts caller-supplied `role` string | Self-elevation to administrator | Enforce roles via Custom Claims |
-| CC-003 | `High` | Missing version-controlled `firestore.rules` in repository | Database access unverified in Git | Commit rules to project root |
+| CC-003 | `High` *(Resolved)* | Missing version-controlled `firestore.rules` in repository | Database access unverified in Git | `firestore.rules` and `storage.rules` are now committed with emulator tests |
 | CC-004 | `High` | Issue created before notification failure triggers error toast | Duplicate ticket submission | Wrap operations in `writeBatch` |
 | CC-005 | `High` | Live snapshot listener overwrites unsaved resolution notes | Loss of uncommitted draft notes | Guard textarea with dirty-state check |
 
