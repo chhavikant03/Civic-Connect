@@ -1133,6 +1133,15 @@ export function AdminReportsPage() {
                           Similar Text Alert
                         </Badge>
                       )}
+                      {complaint.isAccessibilityBarrier && (
+                        <Badge
+                          variant="default"
+                          className="text-[10px] font-bold whitespace-nowrap bg-sky-600 text-white"
+                          data-testid="accessibility-barrier-badge"
+                        >
+                          Accessibility: {complaint.barrierType || 'Barrier'}
+                        </Badge>
+                      )}
                       <SlaBadge
                         complaint={complaint}
                         className="whitespace-nowrap"
