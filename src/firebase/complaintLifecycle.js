@@ -616,6 +616,11 @@ export async function disputeComplaintResolution(
       disputedAt: appealHistoryTimestamp,
     }
 
+    const appealHistoryRecord = {
+      ...disputeRecord,
+      disputedAt: appealHistoryTimestamp,
+    }
+
     const chained = await stageChainedComplaintEvent(
       transaction,
       firestoreDb,
