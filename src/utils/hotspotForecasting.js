@@ -346,3 +346,101 @@ export function forecastWardServiceDemand(
     ),
   }
 }
+
+/**
+ * Generates a deterministic municipal incident impact assessment.
+ * Existing complaint and infrastructure records remain unchanged.
+ */
+export function assessMunicipalIncidentImpact(
+  complaints = [],
+  {
+    infrastructureDependencies = [],
+    epsilonMeters = 250,
+    minPoints = 2,
+  } = {}
+) {
+  const records = Array.isArray(complaints) ? complaints.filter(Boolean) : []
+
+  const departmentCounts = {}
+  const wardCounts = {}
+  const affectedAssetIds = new Set()
+
+  for (const complaint of records) {
+    const department = String(complaint.department || 'Unassigned')
+    const ward = complaint.wardId ?? complaint.ward ?? complaint.wardNumber
+
+    departmentCounts[department] = (departmentCounts[department] || 0) + 1
+
+    if (ward !== null && ward !== undefined && ward !== '') {
+      wardCounts[String(ward)] = (wardCounts[String(ward)] || 0) + 1
+    }
+
+    const assetIds = [
+      complaint.infrastructureAssetId,
+      ...(Array.isArray(complaint.infrastructureAssetIds)
+        ? complaint.infrastructureAssetIds
+        : []),
+    ]
+
+    for (const id of assetIds) {
+      if (id !== null && id !== undefined && String(id).trim()) {
+        affectedAssetIds.add(String(id))
+      }
+    }
+  }
+
+  const dependencies = Array.isArray(infrastructureDependencies)
+    ? infrastructureDependencies
+    : []
+
+  const impactedAssetIds = new Set(affectedAssetIds)
+  let changed = true
+
+  // Propagate impact through connected infrastructure dependencies.
+  while (changed) {
+    changed = false
+
+    for (const edge of dependencies) {
+      if (!edge?.sourceId || !edge?.targetId) continue
+
+      if (
+        impactedAssetIds.has(String(edge.sourceId)) &&
+        !impactedAssetIds.has(String(edge.targetId))
+      ) {
+        impactedAssetIds.add(String(edge.targetId))
+        changed = true
+      }
+    }
+  }
+
+  const geographic = detectGeospatialHotspots(records, {
+    epsilonMeters,
+    minPoints,
+  })
+
+  const severity = records.length >= 20 || impactedAssetIds.size >= 10
+    ? 'critical'
+    : records.length >= 10 || impactedAssetIds.size >= 5
+      ? 'high'
+      : records.length >= 5
+        ? 'medium'
+        : 'low'
+
+  return {
+    totalComplaints: records.length,
+    affectedWards: Object.keys(wardCounts).sort(),
+    wardCounts,
+    departmentImpact: departmentCounts,
+    geographicClusters: geographic.clusters,
+    noiseCount: geographic.noiseCount,
+    directlyAffectedAssetCount: affectedAssetIds.size,
+    potentiallyAffectedAssetIds: [...impactedAssetIds].sort(),
+    potentiallyAffectedAssetCount: impactedAssetIds.size,
+    severity,
+    severityReasons: [
+      `${records.length} complaints associated with the incident.`,
+      `${Object.keys(wardCounts).length} geographic wards represented.`,
+      `${impactedAssetIds.size} infrastructure assets potentially affected.`,
+    ],
+  }
+}

@@ -141,3 +141,66 @@ describe('Ward-level civic service demand forecasting (Issue #679)', () => {
   })
 })
 
+
+describe('Municipal incident impact assessment (Issue #937)', () => {
+  it('aggregates geographic, department and infrastructure impact', () => {
+    const result = assessMunicipalIncidentImpact(
+      [
+        {
+          id: 'c1',
+          department: 'Water',
+          wardId: 'W1',
+          latitude: 28.6139,
+          longitude: 77.209,
+          infrastructureAssetId: 'pump-1',
+        },
+        {
+          id: 'c2',
+          department: 'Roads',
+          wardId: 'W1',
+          latitude: 28.6140,
+          longitude: 77.2091,
+          infrastructureAssetId: 'road-1',
+        },
+        {
+          id: 'c3',
+          department: 'Water',
+          wardId: 'W2',
+          latitude: 28.6141,
+          longitude: 77.2092,
+        },
+      ],
+      {
+        infrastructureDependencies: [
+          { sourceId: 'pump-1', targetId: 'water-main-1' },
+          { sourceId: 'water-main-1', targetId: 'valve-1' },
+          { sourceId: 'road-1', targetId: 'bridge-1' },
+        ],
+      }
+    )
+
+    expect(result.totalComplaints).toBe(3)
+    expect(result.affectedWards).toEqual(['W1', 'W2'])
+    expect(result.departmentImpact).toEqual({ Water: 2, Roads: 1 })
+    expect(result.potentiallyAffectedAssetIds).toEqual([
+      'bridge-1',
+      'pump-1',
+      'road-1',
+      'valve-1',
+      'water-main-1',
+    ])
+    expect(result.severity).toBe('low')
+  })
+
+  it('handles missing geographic and infrastructure information', () => {
+    const result = assessMunicipalIncidentImpact([
+      { id: 'c1', department: 'Water' },
+      { id: 'c2', department: 'Roads' },
+    ])
+
+    expect(result.totalComplaints).toBe(2)
+    expect(result.geographicClusters).toEqual([])
+    expect(result.potentiallyAffectedAssetCount).toBe(0)
+    expect(result.severity).toBe('low')
+  })
+})
